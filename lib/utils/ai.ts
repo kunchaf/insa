@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { OpenRouter } from '@openrouter/sdk';
 export const RISK_MATRIX_CONFIG = {
   likelihoodScale: {
@@ -297,7 +298,7 @@ Evaluate the security posture and provide risk assessment in the exact format sp
         { role: 'user', content: userPrompt },
       ],
       temperature: 0,
-      max_tokens: 500,
+      maxTokens: 500,
     });
 
     // Extract response content safely from OpenRouter completion
@@ -451,7 +452,7 @@ export const generateRiskReport = (
   const summary = generateRiskSummary(results);
   const sortedByRisk = [...results].sort((a, b) => b.riskScore - a.riskScore);
 
-  let markdown = `# Cybersecurity Risk Assessment Report
+  const markdown = `# Cybersecurity Risk Assessment Report
 
 **Organization:** ${organizationName}  
 **Report Date:** ${new Date().toLocaleDateString()}  

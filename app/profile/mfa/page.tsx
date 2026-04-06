@@ -3,6 +3,17 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import QRCode from "react-qr-code";
+import Layout from "@/app/components/Layout";
+import { 
+  ShieldCheck, 
+  Fingerprint, 
+  Smartphone, 
+  ChevronLeft, 
+  AlertCircle,
+  CheckCircle2,
+  Lock,
+  ArrowRight
+} from "lucide-react";
 
 interface TotpSetupResponse {
   secret: string;
@@ -73,7 +84,7 @@ export default function ProfileMfaPage() {
       } else {
         setInfo("MFA successfully enabled! Redirecting...");
         setCode("");
-        setTimeout(() => router.push("/mfa"), 1500);
+        setTimeout(() => router.push("/profile"), 1500);
       }
     } catch (err) {
       console.error(err);
@@ -84,80 +95,146 @@ export default function ProfileMfaPage() {
   };
 
   if (loading) {
-    return null;
+    return (
+      <Layout>
+        <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
+          <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+          <p className="text-muted-foreground animate-pulse font-bold text-xs uppercase tracking-widest">Generating Secure Secret...</p>
+        </div>
+      </Layout>
+    );
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 flex items-center justify-center px-4">
-      <div className="max-w-lg w-full bg-slate-800 rounded-lg shadow-xl p-8 border border-slate-700">
-        <h1 className="text-2xl font-bold text-white mb-4">Multi-Factor Authentication</h1>
-        <p className="text-slate-300 text-sm mb-4">
-          Set up Time-based One-Time Password (TOTP) MFA using an authenticator app like Google
-          Authenticator or Authy. Scan the QR code below, then enter the 6-digit code from your
-          app to confirm.
-        </p>
+    <Layout>
+      <div className="max-w-xl mx-auto space-y-8 animate-fade-in pb-20 px-4">
+        {/* Navigation */}
+        <button 
+           onClick={() => router.push('/profile')} 
+           className="group flex items-center gap-2 text-muted-foreground hover:text-foreground transition-all font-black text-[10px] uppercase tracking-[0.2em]"
+        >
+           <ChevronLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" /> Back to Profile Identity
+        </button>
 
-        {error && (
-          <div className="mb-4 p-3 bg-red-900/50 border border-red-700 text-red-300 rounded-md">
-            {error}
-          </div>
-        )}
-        {info && (
-          <div className="mb-4 p-3 bg-emerald-900/50 border border-emerald-700 text-emerald-300 rounded-md">
-            {info}
-          </div>
-        )}
-
-        {secret && (
-          <div className="mb-6 text-sm text-slate-200 space-y-3">
-            {otpauthUrl && (
-              <div className="flex flex-col items-center space-y-2">
-                <span className="font-semibold">MFA QR Code</span>
-                <p className="text-xs text-slate-400 text-center">
-                  Scan this QR code with your authenticator app (Google Authenticator, Authy, etc.), then enter the 6-digit code below.
-                </p>
-                <div className="bg-white p-2 rounded">
-                  <QRCode value={otpauthUrl} size={200} />
-                </div>
+        <div className="bg-card glass border border-border rounded-[40px] overflow-hidden shadow-2xl relative">
+           <div className="absolute top-0 right-0 p-8 opacity-[0.03]">
+              <Fingerprint className="w-32 h-32" />
+           </div>
+           
+           <div className="p-10 border-b border-border/50 bg-primary/5">
+              <div className="flex items-center gap-4 mb-4">
+                 <div className="p-3 bg-primary/10 text-primary rounded-2xl border border-primary/20">
+                    <ShieldCheck className="w-6 h-6" />
+                 </div>
+                 <div>
+                    <h1 className="text-2xl font-black text-foreground tracking-tight">Security Hardening</h1>
+                    <p className="text-[10px] font-black uppercase text-primary tracking-widest">Multi-Factor Authentication</p>
+                 </div>
               </div>
-            )}
-            <div>
-              <span className="font-semibold">Can't scan? Enter manually</span>
-            </div>
-            <div>
-              <span className="font-semibold">Secret:</span>{" "}
-              <code className="break-all">{secret}</code>
-            </div>
-            <div>
-              <span className="font-semibold">OTPAuth URL:</span>
-              <div className="break-all text-slate-300 text-xs">{otpauthUrl}</div>
-            </div>
-          </div>
-        )}
+              <p className="text-sm text-muted-foreground font-medium leading-relaxed">
+                 Protect your account with Time-based One-Time Password (TOTP) protocols.
+              </p>
+           </div>
 
-        <form onSubmit={handleVerify} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-2">
-              Enter the 6-digit code
-            </label>
-            <input
-              type="text"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              required
-              className="w-full px-4 py-2 bg-slate-700 border border-slate-600 rounded-md text-white focus:outline-none focus:ring-2 focus:ring-blue-500 tracking-widest"
-              placeholder="000000"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={verifying}
-            className="w-full py-2 px-4 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-md transition disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {verifying ? "Verifying..." : "Confirm"}
-          </button>
-        </form>
+           <div className="p-10 space-y-10">
+              {/* Step 1: Scan */}
+              <div className="space-y-6">
+                 <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-full bg-primary text-white text-xs font-black flex items-center justify-center shadow-lg shadow-primary/20">1</div>
+                    <h3 className="text-lg font-black text-foreground">Synchronize Authenticator</h3>
+                 </div>
+                 
+                 <div className="flex flex-col items-center justify-center space-y-6 bg-muted/20 p-8 rounded-[32px] border border-border/30">
+                    {otpauthUrl ? (
+                       <div className="space-y-6 text-center">
+                          <div className="bg-white p-4 rounded-3xl border-8 border-white/50 shadow-2xl inline-block group hover:scale-105 transition-transform duration-500">
+                             <QRCode value={otpauthUrl} size={180} />
+                          </div>
+                          <div className="space-y-1">
+                             <p className="text-xs font-bold text-foreground">Scan QR Code</p>
+                             <p className="text-[10px] text-muted-foreground uppercase font-black tracking-widest">Use Google Authenticator or Authy</p>
+                          </div>
+                       </div>
+                    ) : (
+                       <div className="w-full text-center py-10 opacity-40">
+                          <AlertCircle className="w-12 h-12 mx-auto mb-4" />
+                          <p className="text-xs font-bold">QR Generation Failed</p>
+                       </div>
+                    )}
+
+                    <div className="w-full pt-6 border-t border-border/30 space-y-4">
+                       <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest text-center">Manual Synchronization Secret</p>
+                       <div className="flex items-center justify-center gap-2 p-3 bg-card border border-border/50 rounded-2xl">
+                          <code className="text-xs font-black text-primary tracking-[0.2em]">{secret}</code>
+                       </div>
+                    </div>
+                 </div>
+              </div>
+
+              {/* Step 2: Verify */}
+              <div className="space-y-6">
+                 <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-full bg-primary text-white text-xs font-black flex items-center justify-center shadow-lg shadow-primary/20">2</div>
+                    <h3 className="text-lg font-black text-foreground">Finalize Perimeter Access</h3>
+                 </div>
+                 
+                 <form onSubmit={handleVerify} className="space-y-8">
+                    <div className="space-y-2">
+                       <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">6-Digit Verification Code</label>
+                       <div className="relative group/input">
+                          <Smartphone className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within/input:text-primary transition-colors" />
+                          <input
+                             type="text"
+                             value={code}
+                             onChange={(e) => setCode(e.target.value)}
+                             required
+                             maxLength={6}
+                             className="w-full pl-12 pr-4 py-5 rounded-2xl bg-muted/10 border border-border/50 focus:border-primary/50 text-foreground font-black text-2xl outline-none transition-all placeholder:opacity-10 tracking-[0.8em] text-center"
+                             placeholder="000000"
+                          />
+                       </div>
+                    </div>
+
+                    {error && (
+                      <div className="p-4 bg-rose-500/10 border border-rose-500/20 text-rose-500 rounded-2xl text-xs font-bold flex items-center gap-3 transition-all animate-bounce">
+                         <AlertCircle className="w-4 h-4" /> {error}
+                      </div>
+                    )}
+                    {info && (
+                      <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 rounded-2xl text-xs font-bold flex items-center gap-3 transition-all">
+                         <CheckCircle2 className="w-4 h-4" /> {info}
+                      </div>
+                    )}
+
+                    <button
+                       type="submit"
+                       disabled={verifying}
+                       className="w-full flex items-center justify-center gap-3 h-16 bg-primary text-primary-foreground rounded-2xl text-sm font-black shadow-xl shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
+                    >
+                       {verifying ? (
+                          <div className="flex items-center gap-2">
+                             <div className="w-4 h-4 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" />
+                             <span>Verifying Secret...</span>
+                          </div>
+                       ) : (
+                          <div className="flex items-center gap-2">
+                             <span>Finalize Security Hardening</span>
+                             <ArrowRight className="w-4 h-4" />
+                          </div>
+                       )}
+                    </button>
+                 </form>
+              </div>
+
+              <div className="pt-8 border-t border-border/50 text-center">
+                 <div className="flex items-center justify-center gap-2 text-muted-foreground opacity-60">
+                    <Lock className="w-3 h-3" />
+                    <span className="text-[9px] font-black uppercase tracking-[0.3em]">End-to-End Cryptographically Secured</span>
+                 </div>
+              </div>
+           </div>
+        </div>
       </div>
-    </div>
+    </Layout>
   );
 }

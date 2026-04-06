@@ -13,20 +13,24 @@ export const metadata: Metadata = {
   },
 };
 
+import { Toaster } from "sonner";
+
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en">
       <body>
         <SessionProvider>
           {children}
           <ChatWidget />
+          <Toaster position="top-right" richColors closeButton />
         </SessionProvider>
       </body>
     </html>
   );
 }
+
 

@@ -4,6 +4,20 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import Link from "next/link";
+import Layout from "@/app/components/Layout";
+import { 
+  User, 
+  Mail, 
+  ShieldCheck, 
+  KeyRound, 
+  Fingerprint, 
+  ChevronRight, 
+  Save, 
+  Settings2,
+  Lock,
+  Unlock,
+  AlertCircle
+} from "lucide-react";
 
 interface ProfileData {
   id: string;
@@ -71,10 +85,7 @@ export default function ProfilePage() {
       setMfaError("");
       try {
         const res = await fetch("/api/auth/mfa/status");
-        if (!res.ok) {
-          // MFA status is optional for the UI; don't fail the page
-          return;
-        }
+        if (!res.ok) return;
         const data = await res.json().catch(() => null as any);
         if (!cancelled && data) {
           setMfaEnabled(!!data.totpEnabled);
@@ -202,177 +213,258 @@ export default function ProfilePage() {
   };
 
   if (loading) {
-    return null;
+    return (
+      <Layout>
+        <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
+          <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+          <p className="text-muted-foreground animate-pulse font-bold text-xs uppercase tracking-widest">Accessing Identity Vault...</p>
+        </div>
+      </Layout>
+    );
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 flex items-center justify-center px-4">
-      <div className="max-w-2xl w-full bg-slate-800 rounded-lg shadow-xl p-8 border border-slate-700">
-        <h1 className="text-2xl font-bold text-white mb-6">My Profile</h1>
+    <Layout>
+      <div className="max-w-5xl mx-auto space-y-10 animate-fade-in pb-20 px-4">
+        {/* Profile Header */}
+        <div className="relative group">
+           <div className="absolute -inset-1 bg-gradient-to-r from-primary to-blue-600 rounded-[48px] opacity-20 group-hover:opacity-30 blur transition-opacity duration-1000" />
+           <div className="relative bg-card glass border border-border p-10 lg:p-14 rounded-[40px] flex flex-col md:flex-row items-center gap-10">
+              <div className="relative">
+                 <div className="w-32 h-32 rounded-[32px] bg-primary/10 flex items-center justify-center border-2 border-primary/20 shadow-2xl relative overflow-hidden group/avatar">
+                    {profile?.name ? (
+                       <span className="text-4xl font-black text-primary">{profile.name.substring(0, 2).toUpperCase()}</span>
+                    ) : (
+                       <User className="w-16 h-16 text-primary" />
+                    )}
+                 </div>
+                 <div className="absolute -bottom-2 -right-2 w-10 h-10 bg-emerald-500 rounded-2xl border-4 border-background flex items-center justify-center shadow-lg">
+                    <ShieldCheck className="w-5 h-5 text-white" />
+                 </div>
+              </div>
+              
+              <div className="flex-grow text-center md:text-left space-y-3">
+                 <div className="flex flex-col md:flex-row md:items-center gap-3 justify-center md:justify-start">
+                    <h1 className="text-4xl font-black tracking-tighter text-foreground">Security Identity</h1>
+                    <span className="px-4 py-1 bg-primary/10 text-primary border border-primary/20 rounded-xl text-[10px] font-black uppercase tracking-widest w-fit mx-auto md:mx-0">
+                       Authorized Session
+                    </span>
+                 </div>
+                 <p className="text-muted-foreground font-medium max-w-xl">
+                    Managed by organizational security protocol. Your identity ensures full accountability for risk assessments and report synthesis.
+                 </p>
+              </div>
+
+              <div className="flex md:flex-col gap-3">
+                 <div className="p-4 bg-muted/30 rounded-2xl border border-border/50 text-center min-w-[120px]">
+                    <p className="text-[10px] font-black uppercase text-muted-foreground opacity-40 mb-1">Access Tier</p>
+                    <p className="text-lg font-black text-foreground uppercase">{profile?.role}</p>
+                 </div>
+              </div>
+           </div>
+        </div>
 
         {error && (
-          <div className="mb-4 p-3 bg-red-900/50 border border-red-700 text-red-300 rounded-md">
-            {error}
+          <div className="p-4 bg-rose-500/10 border border-rose-500/20 text-rose-500 rounded-2xl flex items-center gap-3 text-sm font-bold">
+            <AlertCircle className="w-5 h-5" /> {error}
           </div>
         )}
 
-        {profile && (
-          <>
-            <form onSubmit={handleSave} className="space-y-6">
-              <div className="grid md:grid-cols-2 gap-4 text-slate-200">
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1">Display name</label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-md bg-slate-700 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="Your display name"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1">Email</label>
-                  <div className="px-3 py-2 rounded-md bg-slate-700 border border-slate-600 text-slate-200">
-                    {profile.email}
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-sm text-slate-400 mb-1">Role</label>
-                  <div className="px-3 py-2 rounded-md bg-slate-700 border border-slate-600 text-slate-200">
-                    {profile.role}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-slate-700">
-                <h2 className="text-lg font-semibold text-white mb-3">Change Password (optional)</h2>
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-sm text-slate-400 mb-1">Current password</label>
-                    <input
-                      type="password"
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      className="w-full px-3 py-2 rounded-md bg-slate-700 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="••••••••"
-                    />
-                  </div>
-                  <div className="grid md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-sm text-slate-400 mb-1">New password</label>
-                      <input
-                        type="password"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        className="w-full px-3 py-2 rounded-md bg-slate-700 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder="••••••••"
-                      />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+           {/* Primary Identity Form */}
+           <div className="lg:col-span-12">
+              <div className="bg-card glass border border-border rounded-[40px] overflow-hidden">
+                 <div className="p-8 border-b border-border/50 flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                       <Settings2 className="w-5 h-5 text-primary" />
+                       <h2 className="text-xl font-black text-foreground tracking-tight">Identity Parameters</h2>
                     </div>
-                    <div>
-                      <label className="block text-sm text-slate-400 mb-1">Confirm new password</label>
-                      <input
-                        type="password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        className="w-full px-3 py-2 rounded-md bg-slate-700 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder="••••••••"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {saveError && (
-                <div className="mt-3 p-3 bg-red-900/50 border border-red-700 text-red-300 rounded-md">
-                  {saveError}
-                </div>
-              )}
-              {saveMessage && (
-                <div className="mt-3 p-3 bg-emerald-900/40 border border-emerald-700 text-emerald-200 rounded-md">
-                  {saveMessage}
-                </div>
-              )}
-
-              <div className="mt-4 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {saving ? "Saving..." : "Save changes"}
-                </button>
-              </div>
-            </form>
-
-            <div className="mt-8 pt-6 border-t border-slate-700">
-              <h2 className="text-lg font-semibold text-white mb-2">Two-Factor Authentication</h2>
-              <p className="text-sm text-slate-300 mb-4">Add an extra layer of security.</p>
-
-              {mfaLoading ? (
-                <p className="text-sm text-slate-400">Loading MFA status...</p>
-              ) : (
-                <div className="space-y-3">
-                  {mfaError && (
-                    <div className="p-3 bg-red-900/50 border border-red-700 text-red-300 rounded-md">
-                      {mfaError}
-                    </div>
-                  )}
-                  {mfaEnabled ? (
-                    <>
-                      <div className="text-sm text-emerald-300">
-                        MFA is active on your account.
-                      </div>
-                      <form onSubmit={handleDisableMfa} className="space-y-3 mt-3">
-                        <label className="block text-sm text-slate-400 mb-1">
-                          Enter your password to disable MFA
-                        </label>
-                        <input
-                          type="password"
-                          value={disablePassword}
-                          onChange={(e) => setDisablePassword(e.target.value)}
-                          className="w-full px-3 py-2 rounded-md bg-slate-700 border border-slate-600 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                          placeholder="••••••••"
-                        />
-                        <div className="flex justify-end">
-                          <button
-                            type="submit"
-                            disabled={disabling}
-                            className="inline-flex items-center px-4 py-2 rounded-md bg-slate-700 hover:bg-slate-600 text-slate-100 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            {disabling ? "Disabling..." : "Disable MFA"}
-                          </button>
-                        </div>
-                        {disableError && (
-                          <div className="mt-2 p-3 bg-red-900/50 border border-red-700 text-red-300 rounded-md">
-                            {disableError}
+                 </div>
+                 
+                 <form onSubmit={handleSave} className="p-10 space-y-10">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                       <div className="space-y-2">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Active Email</label>
+                          <div className="flex items-center gap-4 p-4 bg-muted/20 border border-border/50 rounded-2xl text-foreground font-bold text-sm">
+                             <Mail className="w-4 h-4 text-primary" />
+                             {profile?.email}
                           </div>
-                        )}
-                        {disableMessage && (
-                          <div className="mt-2 p-3 bg-emerald-900/40 border border-emerald-700 text-emerald-200 rounded-md">
-                            {disableMessage}
+                       </div>
+                       
+                       <div className="space-y-2">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Display Identity</label>
+                          <div className="relative group/input">
+                             <User className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within/input:text-primary transition-colors" />
+                             <input
+                                type="text"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                className="w-full pl-12 pr-4 py-4 rounded-2xl bg-muted/10 border border-border/50 focus:border-primary/50 text-foreground font-bold text-sm outline-none transition-all placeholder:opacity-30"
+                                placeholder="Your display name"
+                             />
                           </div>
-                        )}
-                      </form>
-                    </>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-slate-300">Disabled</span>
-                        <Link
-                          href="/profile/mfa"
-                          className="inline-flex items-center px-4 py-2 rounded-md bg-slate-700 hover:bg-slate-600 text-slate-100 text-sm font-medium"
-                        >
-                          Enable MFA
-                        </Link>
-                      </div>
+                       </div>
+
+                       <div className="space-y-2">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Current Password Verification</label>
+                          <div className="relative group/input">
+                             <KeyRound className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within/input:text-primary transition-colors" />
+                             <input
+                                type="password"
+                                value={currentPassword}
+                                onChange={(e) => setCurrentPassword(e.target.value)}
+                                className="w-full pl-12 pr-4 py-4 rounded-2xl bg-muted/10 border border-border/50 focus:border-primary/50 text-foreground font-bold text-sm outline-none transition-all placeholder:opacity-30"
+                                placeholder="Verify current secret"
+                             />
+                          </div>
+                       </div>
                     </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </>
-        )}
+
+                    <div className="pt-10 border-t border-border/50 space-y-6">
+                       <div className="flex items-center gap-3">
+                          <Lock className="w-4 h-4 text-amber-500" />
+                          <h3 className="text-lg font-black text-foreground tracking-tight">Access Credential Rotation</h3>
+                       </div>
+                       
+                       <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                          <div className="space-y-2">
+                             <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">New Secure Key</label>
+                             <div className="relative group/input">
+                                <Unlock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within/input:text-primary transition-colors" />
+                                <input
+                                   type="password"
+                                   value={newPassword}
+                                   onChange={(e) => setNewPassword(e.target.value)}
+                                   className="w-full pl-12 pr-4 py-4 rounded-2xl bg-muted/10 border border-border/50 focus:border-primary/50 text-foreground font-bold text-sm outline-none transition-all placeholder:opacity-30"
+                                   placeholder="New rotation key"
+                                />
+                             </div>
+                          </div>
+                          <div className="space-y-2">
+                             <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Confirm New Key</label>
+                             <div className="relative group/input">
+                                <ShieldCheck className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within/input:text-primary transition-colors" />
+                                <input
+                                   type="password"
+                                   value={confirmPassword}
+                                   onChange={(e) => setConfirmPassword(e.target.value)}
+                                   className="w-full pl-12 pr-4 py-4 rounded-2xl bg-muted/10 border border-border/50 focus:border-primary/50 text-foreground font-bold text-sm outline-none transition-all placeholder:opacity-30"
+                                   placeholder="Confirm rotation key"
+                                />
+                             </div>
+                          </div>
+                       </div>
+                    </div>
+
+                    {saveError && (
+                      <div className="p-4 bg-rose-500/10 border border-rose-500/20 text-rose-500 rounded-2xl text-xs font-bold flex items-center gap-3">
+                         <AlertCircle className="w-4 h-4" /> {saveError}
+                      </div>
+                    )}
+                    {saveMessage && (
+                      <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 rounded-2xl text-xs font-bold flex items-center gap-3">
+                         <ShieldCheck className="w-4 h-4" /> {saveMessage}
+                      </div>
+                    )}
+
+                    <div className="flex justify-end pt-4">
+                       <button
+                          type="submit"
+                          disabled={saving}
+                          className="flex items-center gap-3 px-10 h-14 bg-primary text-primary-foreground rounded-2xl text-xs font-black shadow-xl shadow-primary/20 hover:scale-105 active:scale-95 transition-all disabled:opacity-50"
+                       >
+                          <Save className="w-4 h-4" /> {saving ? "Syncing Identity..." : "Finalize Identity Sync"}
+                       </button>
+                    </div>
+                 </form>
+              </div>
+           </div>
+
+           {/* Security Module */}
+           <div className="lg:col-span-12">
+              <div className="bg-card glass border border-border rounded-[40px] overflow-hidden">
+                 <div className="p-8 border-b border-border/50 flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                       <Fingerprint className="w-5 h-5 text-primary" />
+                       <h2 className="text-xl font-black text-foreground tracking-tight">Security Hardening</h2>
+                    </div>
+                 </div>
+                 
+                 <div className="p-10">
+                    {mfaLoading ? (
+                       <div className="flex items-center gap-3 text-muted-foreground animate-pulse">
+                          <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                          <span className="text-[10px] font-black uppercase tracking-widest">Querying MFA Registry...</span>
+                       </div>
+                    ) : (
+                       <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
+                          <div className="space-y-4">
+                             <div className="flex items-center gap-3">
+                                <div className={`p-3 rounded-xl ${mfaEnabled ? 'bg-emerald-500/10 text-emerald-500' : 'bg-rose-500/10 text-rose-500'}`}>
+                                   <ShieldCheck className="w-5 h-5" />
+                                </div>
+                                <div>
+                                   <p className="text-sm font-black text-foreground tracking-tight">Two-Factor Authentication</p>
+                                   <p className={`text-[10px] font-black uppercase tracking-[0.2em] ${mfaEnabled ? 'text-emerald-500' : 'text-rose-500'}`}>
+                                      {mfaEnabled ? 'Active Perimeter' : 'Unsecured Access'}
+                                   </p>
+                                </div>
+                             </div>
+                             <p className="text-sm text-muted-foreground leading-relaxed font-medium">
+                                Two-factor authentication adds an additional layer of security to your account by requiring more than just a password to log in.
+                             </p>
+                          </div>
+
+                          <div className="flex flex-col justify-center">
+                             {mfaEnabled ? (
+                                <form onSubmit={handleDisableMfa} className="space-y-6 bg-muted/20 p-8 rounded-3xl border border-border/50">
+                                   <div className="space-y-2">
+                                      <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">Master Password Authorization</label>
+                                      <div className="relative group/input">
+                                         <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within/input:text-primary transition-colors" />
+                                         <input
+                                            type="password"
+                                            value={disablePassword}
+                                            onChange={(e) => setDisablePassword(e.target.value)}
+                                            className="w-full pl-12 pr-4 py-4 rounded-2xl bg-card border border-border/50 focus:border-primary/50 text-foreground font-bold text-sm outline-none transition-all placeholder:opacity-30"
+                                            placeholder="Enter master password"
+                                         />
+                                      </div>
+                                   </div>
+                                   
+                                   {disableError && <p className="text-xs font-bold text-rose-500 flex items-center gap-2"><AlertCircle className="w-4 h-4" /> {disableError}</p>}
+                                   {disableMessage && <p className="text-xs font-bold text-emerald-500 flex items-center gap-2"><ShieldCheck className="w-4 h-4" /> {disableMessage}</p>}
+
+                                   <button
+                                      type="submit"
+                                      disabled={disabling}
+                                      className="w-full px-6 h-14 bg-rose-500/10 text-rose-500 border border-rose-500/20 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-rose-500 hover:text-white transition-all disabled:opacity-50"
+                                   >
+                                      {disabling ? "Disabling..." : "Disable Security Layer"}
+                                   </button>
+                                </form>
+                             ) : (
+                                <Link
+                                   href="/profile/mfa"
+                                   className="group flex items-center justify-between p-8 bg-primary/10 border border-primary/20 rounded-3xl hover:bg-primary transition-all"
+                                >
+                                   <div>
+                                      <p className="text-sm font-black text-primary group-hover:text-white transition-colors">Start Security Hardening</p>
+                                      <p className="text-[10px] font-black uppercase text-primary/60 tracking-widest group-hover:text-white/60 transition-colors">Initiate MFA Setup</p>
+                                   </div>
+                                   <div className="w-12 h-12 bg-primary text-white rounded-2xl flex items-center justify-center group-hover:bg-white group-hover:text-primary transition-all shadow-lg">
+                                      <ChevronRight className="w-6 h-6" />
+                                   </div>
+                                </Link>
+                             )}
+                          </div>
+                       </div>
+                    )}
+                 </div>
+              </div>
+           </div>
+        </div>
       </div>
-    </div>
+    </Layout>
   );
 }

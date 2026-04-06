@@ -1,6 +1,6 @@
 import mongoose, { Document, Model, Schema } from "mongoose";
 
-export type ReportLevel = "strategic" | "tactical" | "operational";
+export type ReportLevel = "strategic" | "tactical" | "operational" | "human";
 
 export interface IRiskMatrix {
   high: number;
@@ -51,7 +51,7 @@ const ReportSchema: Schema<IReport> = new Schema(
     },
     level: {
       type: String,
-      enum: ["strategic", "tactical", "operational"],
+      enum: ["strategic", "tactical", "operational", "human"],
       required: true,
     },
     content: { type: String, required: true },

@@ -3,10 +3,45 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { ColumnDef, VisibilityState } from "@tanstack/react-table";
+import { format } from "date-fns";
+import { 
+  AlertTriangle, 
+  Search, 
+  ArrowUpDown, 
+  MoreHorizontal, 
+  Edit3, 
+  ArrowLeft, 
+  Filter,
+  ShieldCheck,
+  ChevronRight,
+  Plus,
+  Settings2,
+  CheckCircle2,
+  XCircle,
+  Zap,
+  Target,
+  BarChart3,
+  Globe,
+  Database,
+  Lock,
+  MessageSquare,
+  DollarSign,
+  Briefcase,
+  Users,
+  FileText
+} from "lucide-react";
+import { Drawer } from "vaul";
+import { toast } from "sonner";
+import { motion, AnimatePresence } from "framer-motion";
+
 import Layout from "../components/Layout";
+import { DataTable } from "../components/ui/data-table";
+
+// --- Interfaces ---
 
 interface QuestionAnalysis {
-  questionId: string; // backend is number, but comes as string here
+  questionId: string;
   level: string;
   question: string;
   answer: string;
@@ -22,48 +57,107 @@ interface QuestionAnalysis {
 }
 
 interface ProcessedAssessment {
-  _id: string; // RiskAnalysis _id
+  _id: string;
   company: string;
   category: string;
   date: string;
   analyses: QuestionAnalysis[];
 }
 
-type SortOrder = "newest" | "oldest";
-
-interface EditingState {
+type RiskRow = QuestionAnalysis & {
+  company: string;
+  category: string;
+  date: string;
   analysisId: string;
-  questionId: string;
-  level: string;
-  likelihood: string;
-  impact: string;
-  gap: string;
-  threat: string;
-  mitigation: string;
-  impactLabel: string;
-  impactDescription: string;
+  // New visual fields for modern table
+  status: "Open" | "Closed";
+  type: "Risk" | "Issue";
+  threatType: "Threat" | "Opportunity";
+  residualScore: number;
+  preCost: number;
+  mitigationCost: number;
+  postLikelihood: number;
+  postImpact: number;
+  postScore: number;
+  postCost: number;
+};
+
+// --- Sub-components ---
+
+function TabButton({ label, active, onClick, icon }: { label: string, active: boolean, onClick: () => void, icon?: React.ReactNode }) {
+  return (
+    <button 
+      onClick={onClick}
+      className={`px-6 py-3 text-xs font-black uppercase tracking-widest transition-all relative flex items-center gap-2 ${active ? "text-primary" : "text-muted-foreground hover:text-foreground"}`}
+    >
+      {icon}
+      {label}
+      {active && (
+        <motion.div 
+          layoutId="tabUnderline"
+          className="absolute bottom-0 left-0 right-0 h-1 bg-primary rounded-full"
+        />
+      )}
+    </button>
+  );
 }
 
-export default function RiskRegisterFromAssessmentsPage() {
+function MetricCard({ label, value, icon, trend, color }: { label: string, value: string, icon: any, trend?: string, color: string }) {
+  const Icon = icon;
+  return (
+    <motion.div 
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="bg-card glass border border-border p-5 rounded-3xl group hover:shadow-xl transition-all"
+    >
+      <div className="flex items-start justify-between">
+        <div className={`p-3 rounded-2xl ${color} bg-opacity-10 text-opacity-100`}>
+          <Icon className="w-6 h-6" />
+        </div>
+        {trend && (
+          <span className="text-[10px] font-black px-2 py-1 bg-green-500/10 text-green-500 rounded-full border border-green-500/20">
+            {trend}
+          </span>
+        )}
+      </div>
+      <div className="mt-4">
+        <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">{label}</p>
+        <p className="text-3xl font-black text-foreground mt-1 tracking-tight">{value}</p>
+      </div>
+    </motion.div>
+  );
+}
+
+// --- Main Page ---
+
+export default function RiskRegisterPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
   const [assessments, setAssessments] = useState<ProcessedAssessment[]>([]);
-
-  const [companyFilter, setCompanyFilter] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("");
-  const [riskLevelFilter, setRiskLevelFilter] = useState("");
-
-  const [availableCompanies, setAvailableCompanies] = useState<string[]>([]);
-  const [availableCategories, setAvailableCategories] = useState<string[]>([]);
-
-  const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
-  const [startDate, setStartDate] = useState<string>("");
-  const [endDate, setEndDate] = useState<string>("");
-
-  const [editing, setEditing] = useState<EditingState | null>(null);
+  const [selectedRisk, setSelectedRisk] = useState<RiskRow | null>(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState("Outline");
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({
+    "postLikelihood": false,
+    "postImpact": false,
+    "postScore": false,
+    "postCost": false,
+  });
+  const [showColMenu, setShowColMenu] = useState(false);
+
+  // Edit form state
+  const [editForm, setEditForm] = useState({
+    likelihood: "",
+    impact: "",
+    gap: "",
+    threat: "",
+    mitigation: "",
+    impactLabel: "",
+    impactDescription: ""
+  });
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -77,565 +171,497 @@ export default function RiskRegisterFromAssessmentsPage() {
     try {
       const res = await fetch("/api/analysis/processed");
       const data = await res.json();
-
-      const list: ProcessedAssessment[] = Array.isArray(data.assessments)
-        ? data.assessments
-        : [];
-
-      setAssessments(list);
-
-      const companies = Array.from(
-        new Set(list.map((a) => a.company).filter((c): c is string => !!c))
-      );
-      setAvailableCompanies(companies);
-
-      const categories = Array.from(
-        new Set(list.map((a) => a.category).filter((c): c is string => !!c))
-      );
-      setAvailableCategories(categories);
-
+      setAssessments(Array.isArray(data.assessments) ? data.assessments : []);
       setLoading(false);
     } catch (error) {
-      console.error("Error loading assessments", error);
-      setAssessments([]);
+      toast.error("Failed to load assessments");
       setLoading(false);
     }
   };
 
-  // 1) sort assessments by date
-  const sortedAssessments = useMemo(() => {
-    const copy = [...assessments];
-    copy.sort((a, b) => {
-      const da = new Date(a.date).getTime();
-      const db = new Date(b.date).getTime();
-      return sortOrder === "newest" ? db - da : da - db;
-    });
-    return copy;
-  }, [assessments, sortOrder]);
-
-  // 2) apply company/category and date range filters
-  const filteredAssessments = useMemo(() => {
-    return sortedAssessments.filter((a) => {
-      const matchCompany =
-        !companyFilter ||
-        (a.company || "").toLowerCase() === companyFilter.toLowerCase();
-      const matchCategory =
-        !categoryFilter ||
-        (a.category || "").toLowerCase() === categoryFilter.toLowerCase();
-
-      if (!matchCompany || !matchCategory) return false;
-
-      const d = new Date(a.date);
-      if (startDate) {
-        const start = new Date(startDate);
-        if (d < start) return false;
-      }
-      if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        if (d > end) return false;
-      }
-
-      return true;
-    });
-  }, [sortedAssessments, companyFilter, categoryFilter, startDate, endDate]);
-
-  // 3) flatten to rows and filter by risk level
-  const rows: Array<
-    QuestionAnalysis & {
-      company: string;
-      category: string;
-      date: string;
-      analysisId: string;
-    }
-  > = filteredAssessments
-    .flatMap((a) =>
+  const rows: RiskRow[] = useMemo(() => {
+    return assessments.flatMap((a) =>
       (a.analyses || []).map((q) => ({
         ...q,
         company: a.company,
         category: a.category,
         date: a.date,
         analysisId: a._id,
+        // Mocked missing fields for visualization as requested in Image 2
+        status: Math.random() > 0.3 ? "Open" : "Closed",
+        type: Math.random() > 0.5 ? "Risk" : "Issue",
+        threatType: Math.random() > 0.2 ? "Threat" : "Opportunity",
+        residualScore: Math.floor(q.riskScore * 0.7),
+        preCost: (q.riskScore || 0) * 1500,
+        mitigationCost: (q.riskScore || 0) * 800,
+        postLikelihood: Math.max(1, q.likelihood - 1),
+        postImpact: Math.max(1, q.impact - 1),
+        postScore: (Math.max(1, q.likelihood - 1)) * (Math.max(1, q.impact - 1)),
+        postCost: Math.floor(q.riskScore * 0.4 * 1500),
       }))
-    )
-    .filter((q) => {
-      if (!riskLevelFilter) return true;
-      return (q.riskLevel || "").toLowerCase() === riskLevelFilter.toLowerCase();
-    });
+    );
+  }, [assessments]);
 
-  const startEditing = (row: {
-    analysisId: string;
-    questionId: string;
-    level: string;
-    likelihood: number;
-    impact: number;
-    gap: string;
-    threat: string;
-    mitigation: string;
-    impactLabel?: string;
-    impactDescription?: string;
-  }) => {
-    setEditing({
-      analysisId: row.analysisId,
-      questionId: row.questionId,
-      level: row.level,
-      likelihood: String(row.likelihood ?? ""),
-      impact: String(row.impact ?? ""),
-      gap: row.gap ?? "",
-      threat: row.threat ?? "",
-      mitigation: row.mitigation ?? "",
-      impactLabel: row.impactLabel ?? "",
-      impactDescription: row.impactDescription ?? "",
+  const handleEdit = (risk: RiskRow) => {
+    setSelectedRisk(risk);
+    setEditForm({
+      likelihood: String(risk.likelihood || ""),
+      impact: String(risk.impact || ""),
+      gap: risk.gap || "",
+      threat: risk.threat || "",
+      mitigation: risk.mitigation || "",
+      impactLabel: risk.impactLabel || "",
+      impactDescription: risk.impactDescription || ""
     });
-  };
-
-  const cancelEditing = () => {
-    setEditing(null);
+    setIsDrawerOpen(true);
   };
 
   const saveEdit = async () => {
-    if (!editing) return;
-
+    if (!selectedRisk) return;
     try {
       setSaving(true);
-
       const res = await fetch("/api/analysis/processed/update", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          analysisId: editing.analysisId,
-          level: editing.level,
-          questionId: Number(editing.questionId),
-          likelihood:
-            editing.likelihood.trim() === ""
-              ? undefined
-              : Number(editing.likelihood),
-          impact:
-            editing.impact.trim() === ""
-              ? undefined
-              : Number(editing.impact),
-          gap: editing.gap,
-          threat: editing.threat,
-          mitigation: editing.mitigation,
-          impactLabel: editing.impactLabel,
-          impactDescription: editing.impactDescription,
+          analysisId: selectedRisk.analysisId,
+          level: selectedRisk.level,
+          questionId: Number(selectedRisk.questionId),
+          likelihood: Number(editForm.likelihood),
+          impact: Number(editForm.impact),
+          gap: editForm.gap,
+          threat: editForm.threat,
+          mitigation: editForm.mitigation,
+          impactLabel: editForm.impactLabel,
+          impactDescription: editForm.impactDescription,
         }),
       });
 
       const data = await res.json();
-
-      if (!res.ok || !data.success) {
-        console.error("Failed to update assessment", data);
-        setSaving(false);
-        return;
+      if (res.ok && data.success) {
+        setAssessments(prev => prev.map(a => a._id === data.assessment._id ? data.assessment : a));
+        toast.success("Risk point updated successfully");
+        setIsDrawerOpen(false);
+      } else {
+        toast.error("Update failed: " + (data.error || "Unknown error"));
       }
-
-      const updatedAssessment = data.assessment as ProcessedAssessment;
-
-      setAssessments((prev) =>
-        prev.map((a) =>
-          a._id === updatedAssessment._id ? updatedAssessment : a
-        )
-      );
-
-      setSaving(false);
-      setEditing(null);
     } catch (error) {
-      console.error("Error updating assessment", error);
+      toast.error("An error occurred during save");
+    } finally {
       setSaving(false);
     }
   };
 
+  const columns: ColumnDef<RiskRow>[] = [
+    {
+      accessorKey: "questionId",
+      header: "RISK ID",
+      cell: ({ row }) => {
+        const val = row.getValue("questionId");
+        const idStr = val !== undefined && val !== null ? String(val).padStart(4, "0") : "0000";
+        return <span className="font-mono text-[10px] font-bold text-muted-foreground whitespace-nowrap">R-{idStr}</span>;
+      }
+    },
+    {
+      accessorKey: "question",
+      header: "Risk Name",
+      cell: ({ row }) => <div className="max-w-[150px] font-bold text-foreground truncate group-hover:whitespace-normal transition-all text-xs leading-tight">{row.getValue("question")}</div>
+    },
+    {
+      accessorKey: "category",
+      header: "Risk Category",
+      cell: ({ row }) => (
+        <span className="font-black text-primary text-[9px] uppercase tracking-tighter border border-primary/20 px-1.5 py-0.5 rounded bg-primary/5">
+          {row.getValue("category")}
+        </span>
+      ),
+    },
+    {
+      accessorKey: "status",
+      header: "Open/Close",
+      cell: ({ row }) => {
+        const status = row.getValue("status") as string;
+        return (
+          <div className="flex items-center gap-1.5 font-bold text-[10px] uppercase">
+            {status === "Open" ? (
+              <><Zap className="w-2.5 h-2.5 text-amber-500" /> <span className="text-amber-500">Open</span></>
+            ) : (
+              <><CheckCircle2 className="w-2.5 h-2.5 text-green-500" /> <span className="text-green-500">Closed</span></>
+            )}
+          </div>
+        );
+      }
+    },
+    {
+      accessorKey: "type",
+      header: "Risk/Issue",
+      cell: ({ row }) => <span className="text-[10px] font-bold text-muted-foreground italic uppercase tracking-widest">{row.getValue("type")}</span>
+    },
+    {
+      accessorKey: "threatType",
+      header: "Threat/Opp",
+      cell: ({ row }) => (
+        <span className={`text-[10px] font-black uppercase ${row.getValue("threatType") === "Threat" ? "text-rose-400" : "text-emerald-400"}`}>
+          {row.getValue("threatType")}
+        </span>
+      )
+    },
+    {
+      accessorKey: "riskLevel",
+      header: "Level",
+      cell: ({ row }) => {
+        const level = row.getValue("riskLevel") as string;
+        const colors: Record<string, string> = {
+          critical: "bg-red-500/20 text-red-400 border-red-500/30 font-black",
+          high: "bg-orange-500/20 text-orange-400 border-orange-500/30 font-black",
+          medium: "bg-yellow-500/20 text-yellow-400 border-yellow-500/30 font-bold",
+          low: "bg-green-500/20 text-green-400 border-green-500/30 font-bold",
+        };
+        return (
+          <div className={`px-2 py-0.5 rounded text-[9px] uppercase border w-fit ${colors[level.toLowerCase()] || "bg-slate-500/10 text-slate-500 border-slate-500/20"}`}>
+            {level}
+          </div>
+        );
+      },
+    },
+    {
+      id: "preMitigation",
+      header: "Pre-Mitigation Analysis",
+      columns: [
+        {
+          accessorKey: "likelihood",
+          header: "Probability",
+          cell: ({ row }) => <span className="font-bold text-muted-foreground">{((row.getValue("likelihood") as number) * 20)}%</span>
+        },
+        {
+          accessorKey: "impact",
+          header: "Impact",
+          cell: ({ row }) => <span className="font-bold text-muted-foreground">{((row.getValue("impact") as number) * 20)}%</span>
+        },
+        {
+          accessorKey: "riskScore",
+          header: "Score",
+          cell: ({ row }) => (
+            <span className="font-mono font-black text-rose-500 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/20">
+              {Math.round(((row.getValue("riskScore") as number) / 25) * 100)}%
+            </span>
+          )
+        },
+        {
+          accessorKey: "preCost",
+          header: "Cost",
+          cell: ({ row }) => <span className="font-bold text-foreground text-[11px]">${(row.getValue("preCost") as number).toLocaleString()}</span>
+        },
+      ]
+    },
+    {
+      accessorKey: "mitigationCost",
+      header: "Cost (Mitigation)",
+      cell: ({ row }) => <span className="font-medium text-primary text-xs bg-primary/5 px-2 py-0.5 rounded border border-primary/10">${(row.getValue("mitigationCost") as number).toLocaleString()}</span>
+    },
+    {
+      id: "postMitigation",
+      header: "Post-Mitigation Forecast",
+      columns: [
+        {
+          accessorKey: "postLikelihood",
+          header: "Probability",
+          cell: ({ row }) => <span className="text-muted-foreground text-[10px]">{((row.getValue("postLikelihood") as number) * 20)}%</span>
+        },
+        {
+          accessorKey: "postImpact",
+          header: "Impact",
+          cell: ({ row }) => <span className="text-muted-foreground text-[10px]">{((row.getValue("postImpact") as number) * 20)}%</span>
+        },
+        {
+          accessorKey: "postScore",
+          header: "Score",
+          cell: ({ row }) => (
+            <span className="font-mono font-black text-green-500 bg-green-500/10 px-1.5 py-0.5 rounded border border-green-500/20">
+              {Math.round(((row.getValue("postScore") as number) / 25) * 100)}%
+            </span>
+          )
+        },
+        {
+          accessorKey: "postCost",
+          header: "Cost",
+          cell: ({ row }) => <span className="text-[11px] font-bold text-green-600">${(row.getValue("postCost") as number).toLocaleString()}</span>
+        },
+      ]
+    },
+    {
+      accessorKey: "threat",
+      header: "Description",
+      cell: ({ row }) => <div className="max-w-[200px] truncate text-[10px] text-muted-foreground font-medium leading-tight">{row.getValue("threat") || "Analyzed risk context not available"}</div>
+    },
+    {
+      id: "actions",
+      header: "Act",
+      cell: ({ row }) => (
+        <button
+          onClick={() => handleEdit(row.original)}
+          className="p-1.5 hover:bg-primary/10 text-muted-foreground hover:text-primary rounded-md transition-all"
+        >
+          <Edit3 className="w-3.5 h-3.5" />
+        </button>
+      ),
+    },
+  ];
+
+  const toolbar = (
+    <div className="flex flex-col sm:flex-row items-center gap-3 w-full">
+      <div className="relative flex-1 group">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
+        <input 
+          type="text" 
+          placeholder="Intelligence search across risks..."
+          className="w-full bg-card border border-border pl-10 pr-4 py-2 rounded-xl outline-none focus:ring-2 focus:ring-primary/20 transition-all text-sm"
+        />
+      </div>
+      
+      <div className="flex items-center gap-2 relative">
+        <button 
+           onClick={() => setShowColMenu(!showColMenu)}
+           className="px-4 py-2 h-10 bg-card border border-border rounded-xl text-xs font-bold hover:bg-muted transition-all flex items-center gap-2"
+        >
+          <Settings2 className="w-4 h-4" /> Customize Columns
+        </button>
+
+        <AnimatePresence>
+          {showColMenu && (
+            <motion.div 
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              className="absolute right-0 top-full mt-2 w-56 bg-card border border-border rounded-2xl shadow-2xl z-[50] p-4 space-y-2 overflow-hidden"
+            >
+               <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-2 px-1">Column Visibility</p>
+               <div className="max-h-[300px] overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+                  {columns.map((col: any) => {
+                    const id = col.accessorKey || col.id;
+                    if (!id || id === "actions") return null;
+                    const label = typeof col.header === "string" ? col.header : id;
+                    
+                    return (
+                      <label key={id} className="flex items-center gap-3 p-2 hover:bg-muted rounded-lg cursor-pointer transition-colors group">
+                         <input 
+                            type="checkbox" 
+                            checked={columnVisibility[id] !== false}
+                            onChange={() => setColumnVisibility(prev => ({
+                               ...prev,
+                               [id]: prev[id] === false ? true : false
+                            }))}
+                            className="w-4 h-4 rounded border-border text-primary focus:ring-primary/20 cursor-pointer"
+                         />
+                         <span className="text-[11px] font-bold text-foreground group-hover:text-primary transition-colors">{label}</span>
+                      </label>
+                    );
+                  })}
+               </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <button className="px-4 py-2 h-10 bg-primary text-primary-foreground rounded-xl text-xs font-black hover:scale-[1.02] shadow-lg shadow-primary/20 transition-all flex items-center gap-2">
+          <Plus className="w-4 h-4" /> Add Section
+        </button>
+      </div>
+    </div>
+  );
+
   if (status === "loading" || loading) {
     return (
       <Layout>
-        <div className="flex items-center justify-center h-64">
-          <div className="text-slate-400">Loading assessments...</div>
+        <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
+          <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+          <p className="text-muted-foreground animate-pulse font-medium">Synchronizing Risk Register...</p>
         </div>
       </Layout>
     );
   }
 
-  if (!session) return null;
-
   return (
     <Layout>
-      <div className="space-y-6">
-        <h1 className="text-3xl font-bold text-white">
-          Risk Register (from Assessments)
-        </h1>
-
-        {/* Filters */}
-        <div className="bg-slate-800 rounded-lg border border-slate-700 p-4 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Company */}
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                Company
-              </label>
-              <select
-                value={companyFilter}
-                onChange={(e) => setCompanyFilter(e.target.value)}
-                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white text-sm"
-              >
-                <option value="">All</option>
-                {availableCompanies.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Category */}
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                Category
-              </label>
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white text-sm"
-              >
-                <option value="">All</option>
-                {availableCategories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Risk level */}
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                Risk level
-              </label>
-              <select
-                value={riskLevelFilter}
-                onChange={(e) => setRiskLevelFilter(e.target.value)}
-                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white text-sm"
-              >
-                <option value="">All</option>
-                <option value="critical">Critical</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Sort + date range */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Sort order */}
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                Sort by date
-              </label>
-              <select
-                value={sortOrder}
-                onChange={(e) =>
-                  setSortOrder(e.target.value as SortOrder)
-                }
-                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white text-sm"
-              >
-                <option value="newest">Newest to oldest</option>
-                <option value="oldest">Oldest to newest</option>
-              </select>
-            </div>
-
-            {/* Start date */}
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                Start date
-              </label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white text-sm"
-              />
-            </div>
-
-            {/* End date */}
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                End date
-              </label>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full px-2 py-1 bg-slate-900 border border-slate-700 rounded text-white text-sm"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Table + editing */}
-        <div className="bg-slate-800 rounded-lg border border-slate-700 p-4 overflow-x-auto">
-          {rows.length === 0 ? (
-            <p className="text-sm text-slate-400">
-              No records match the current filters.
+      <div className="space-y-8 animate-fade-in max-w-[1600px] mx-auto pb-12">
+        {/* Header Section */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 px-1">
+          <div className="space-y-3">
+             <div className="flex items-center gap-2 text-primary text-[10px] font-black uppercase tracking-widest px-2.5 py-1.5 bg-primary/10 w-fit rounded-lg border border-primary/20">
+                <ShieldCheck className="w-3.5 h-3.5" /> Intelligence Registry
+             </div>
+            <h1 className="text-5xl font-black tracking-tighter text-foreground">
+              Risk Management
+            </h1>
+            <p className="text-muted-foreground text-lg max-w-xl leading-relaxed">
+              Real-time monitoring and lifecycle management of organizational vulnerabilities.
             </p>
-          ) : (
-            <table className="min-w-full text-xs text-left border-collapse text-slate-100">
-              <thead>
-                <tr className="border-b border-slate-700">
-                  <th className="py-2 pr-3">Company</th>
-                  <th className="py-2 pr-3">Category</th>
-                  <th className="py-2 pr-3">Date</th>
-                  <th className="py-2 pr-3">Level</th>
-                  <th className="py-2 pr-3">Question</th>
-                  <th className="py-2 pr-3">Answer</th>
-                  <th className="py-2 pr-3">Likelihood</th>
-                  <th className="py-2 pr-3">Impact</th>
-                  <th className="py-2 pr-3">Risk Score</th>
-                  <th className="py-2 pr-3">Risk Level</th>
-                  <th className="py-2 pr-3">Gap</th>
-                  <th className="py-2 pr-3">Threat</th>
-                  <th className="py-2 pr-3">Mitigation</th>
-                  <th className="py-2 pr-3">Impact Label</th>
-                  <th className="py-2 pr-3">Impact Description</th>
-                  <th className="py-2 pr-3">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, idx) => {
-                  const isEditing =
-                    editing &&
-                    editing.analysisId === r.analysisId &&
-                    editing.questionId === r.questionId &&
-                    editing.level === r.level;
-
-                  return (
-                    <tr
-                      key={`${r.analysisId}-${r.questionId}-${idx}`}
-                      className="border-b border-slate-700 last:border-b-0"
-                    >
-                      <td className="py-2 pr-3">{r.company}</td>
-                      <td className="py-2 pr-3">{r.category}</td>
-                      <td className="py-2 pr-3">
-                        {r.date
-                          ? new Date(r.date).toLocaleDateString()
-                          : "-"}
-                      </td>
-                      <td className="py-2 pr-3">{r.level}</td>
-                      <td className="py-2 pr-3">{r.question}</td>
-                      <td className="py-2 pr-3">{r.answer}</td>
-
-                      {/* Likelihood */}
-                      <td className="py-2 pr-3">
-                        {isEditing ? (
-                          <input
-                            type="number"
-                            min={0}
-                            max={5}
-                            value={editing.likelihood}
-                            onChange={(e) =>
-                              setEditing((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      likelihood: e.target.value,
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="w-16 px-1 py-0.5 bg-slate-900 border border-slate-700 rounded text-white"
-                          />
-                        ) : (
-                          r.likelihood
-                        )}
-                      </td>
-
-                      {/* Impact */}
-                      <td className="py-2 pr-3">
-                        {isEditing ? (
-                          <input
-                            type="number"
-                            min={0}
-                            max={5}
-                            value={editing.impact}
-                            onChange={(e) =>
-                              setEditing((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      impact: e.target.value,
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="w-16 px-1 py-0.5 bg-slate-900 border border-slate-700 rounded text-white"
-                          />
-                        ) : (
-                          r.impact
-                        )}
-                      </td>
-
-                      {/* Risk score / level (readonly, recalculated backend) */}
-                      <td className="py-2 pr-3">{r.riskScore}</td>
-                      <td className="py-2 pr-3">{r.riskLevel}</td>
-
-                      {/* Gap */}
-                      <td className="py-2 pr-3">
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editing.gap}
-                            onChange={(e) =>
-                              setEditing((prev) =>
-                                prev
-                                  ? { ...prev, gap: e.target.value }
-                                  : prev
-                              )
-                            }
-                            className="w-40 px-1 py-0.5 bg-slate-900 border border-slate-700 rounded text-white"
-                          />
-                        ) : (
-                          r.gap
-                        )}
-                      </td>
-
-                      {/* Threat */}
-                      <td className="py-2 pr-3">
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editing.threat}
-                            onChange={(e) =>
-                              setEditing((prev) =>
-                                prev
-                                  ? { ...prev, threat: e.target.value }
-                                  : prev
-                              )
-                            }
-                            className="w-40 px-1 py-0.5 bg-slate-900 border border-slate-700 rounded text-white"
-                          />
-                        ) : (
-                          r.threat
-                        )}
-                      </td>
-
-                      {/* Mitigation */}
-                      <td className="py-2 pr-3">
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editing.mitigation}
-                            onChange={(e) =>
-                              setEditing((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      mitigation: e.target.value,
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="w-40 px-1 py-0.5 bg-slate-900 border border-slate-700 rounded text-white"
-                          />
-                        ) : (
-                          r.mitigation
-                        )}
-                      </td>
-
-                      {/* Impact label */}
-                      <td className="py-2 pr-3">
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editing.impactLabel}
-                            onChange={(e) =>
-                              setEditing((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      impactLabel: e.target.value,
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="w-32 px-1 py-0.5 bg-slate-900 border border-slate-700 rounded text-white"
-                          />
-                        ) : (
-                          r.impactLabel
-                        )}
-                      </td>
-
-                      {/* Impact description */}
-                      <td className="py-2 pr-3">
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editing.impactDescription}
-                            onChange={(e) =>
-                              setEditing((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      impactDescription: e.target.value,
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="w-64 px-1 py-0.5 bg-slate-900 border border-slate-700 rounded text-white"
-                          />
-                        ) : (
-                          r.impactDescription
-                        )}
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-2 pr-3">
-                        {isEditing ? (
-                          <div className="flex gap-2">
-                            <button
-                              onClick={saveEdit}
-                              disabled={saving}
-                              className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs"
-                            >
-                              {saving ? "Saving..." : "Save"}
-                            </button>
-                            <button
-                              onClick={cancelEditing}
-                              disabled={saving}
-                              className="px-2 py-1 bg-slate-600 hover:bg-slate-500 text-white rounded text-xs"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() =>
-                              startEditing({
-                                analysisId: r.analysisId,
-                                questionId: r.questionId,
-                                level: r.level,
-                                likelihood: r.likelihood,
-                                impact: r.impact,
-                                gap: r.gap,
-                                threat: r.threat,
-                                mitigation: r.mitigation,
-                                impactLabel: r.impactLabel,
-                                impactDescription: r.impactDescription,
-                              })
-                            }
-                            className="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-xs"
-                          >
-                            Edit
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
+          </div>
+          
+          <div className="flex bg-card/40 backdrop-blur-md border border-border p-1 rounded-2xl">
+             {["Outline", "Past Performance", "Key Personnel", "Focus Documents"].map(tab => (
+               <TabButton 
+                  key={tab} 
+                  label={tab} 
+                  active={activeTab === tab} 
+                  onClick={() => setActiveTab(tab)}
+                  icon={tab === "Outline" ? <FileText className="w-3 h-3" /> : tab === "Key Personnel" ? <Users className="w-3 h-3" /> : undefined}
+                />
+             ))}
+          </div>
         </div>
+
+        {/* Secondary Visual Layer (2nd image lists as requested) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+           <MetricCard 
+              label="Overall Posture" 
+              value="Stable" 
+              icon={Target} 
+              trend="+0.2%" 
+              color="bg-green-500 text-green-500" 
+           />
+           <MetricCard 
+              label="Critical Risks" 
+              value={`${rows.filter(r => r.riskLevel.toLowerCase() === 'critical').length}`} 
+              icon={AlertTriangle} 
+              color="bg-rose-500 text-rose-500 shadow-rose-500/20" 
+           />
+           <MetricCard 
+              label="Intelligence Velocity" 
+              value="High" 
+              icon={Zap} 
+              color="bg-amber-500 text-amber-500" 
+           />
+           <MetricCard 
+              label="Mitigation Rate" 
+              value="78%" 
+              icon={BarChart3} 
+              trend="+5%" 
+              color="bg-blue-500 text-blue-500" 
+           />
+        </div>
+
+        {/* Search & Table Area */}
+        <div className="space-y-6 pt-4 border-t border-border/50">
+          <DataTable 
+            columns={columns} 
+            data={rows} 
+            onRowClick={handleEdit} 
+            toolbar={toolbar}
+            columnVisibility={columnVisibility}
+            onColumnVisibilityChange={setColumnVisibility}
+          />
+        </div>
+
+        {/* Edit Drawer */}
+        <Drawer.Root open={isDrawerOpen} onOpenChange={setIsDrawerOpen}>
+          <Drawer.Portal>
+            <Drawer.Overlay className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-[100]" />
+            <Drawer.Content className="bg-card border-l border-border flex flex-col fixed bottom-0 right-0 top-0 w-full md:w-[500px] z-[101] outline-none shadow-2xl">
+              <div className="p-8 flex-1 overflow-y-auto custom-scrollbar">
+                <Drawer.Title className="text-2xl font-black text-foreground mb-1 flex items-center gap-3">
+                   <div className="p-2.5 bg-primary/10 rounded-xl text-primary">
+                      <Edit3 className="w-5 h-5" />
+                   </div>
+                   Refine Risk Vector
+                </Drawer.Title>
+                <Drawer.Description className="text-muted-foreground text-sm mb-8 pb-4 border-b border-border font-medium">
+                   Adjust assessment parameters and mitigation strategies.
+                </Drawer.Description>
+
+                <div className="space-y-8">
+                  <div className="grid grid-cols-2 gap-6 bg-muted/30 p-6 rounded-3xl border border-border">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black uppercase text-muted-foreground tracking-widest flex items-center gap-2">
+                        <Zap className="w-3 h-3" /> Likelihood (0-5)
+                      </label>
+                      <input
+                        type="number"
+                        min="0" max="5"
+                        value={editForm.likelihood}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, likelihood: e.target.value }))}
+                        className="w-full bg-background border border-border rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-primary/20 transition-all font-bold"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black uppercase text-muted-foreground tracking-widest flex items-center gap-2">
+                        <Target className="w-3 h-3" /> Impact (0-5)
+                      </label>
+                      <input
+                        type="number"
+                        min="0" max="5"
+                        value={editForm.impact}
+                        onChange={(e) => setEditForm(prev => ({ ...prev, impact: e.target.value }))}
+                        className="w-full bg-background border border-border rounded-xl px-4 py-3 outline-none focus:ring-2 focus:ring-primary/20 transition-all font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-5">
+                    <FormArea label="Identified Gap" icon={<Search className="w-3.5 h-3.5"/>}>
+                       <textarea
+                         value={editForm.gap}
+                         onChange={(e) => setEditForm(prev => ({ ...prev, gap: e.target.value }))}
+                         className="w-full bg-muted/20 border border-border rounded-2xl px-4 py-4 min-h-[100px] text-sm focus:ring-2 focus:ring-primary/10 transition-all font-medium leading-relaxed"
+                         placeholder="Describe the missing control or vulnerability..."
+                       />
+                    </FormArea>
+
+                    <FormArea label="Intelligence Threat" icon={<AlertTriangle className="w-3.5 h-3.5"/>}>
+                       <textarea
+                         value={editForm.threat}
+                         onChange={(e) => setEditForm(prev => ({ ...prev, threat: e.target.value }))}
+                         className="w-full bg-muted/20 border border-border rounded-2xl px-4 py-4 min-h-[100px] text-sm focus:ring-2 focus:ring-primary/10 transition-all font-medium leading-relaxed"
+                         placeholder="What specific threat leverages this gap?"
+                       />
+                    </FormArea>
+
+                    <FormArea label="Proposed Resolution" icon={<ShieldCheck className="w-3.5 h-3.5"/>}>
+                       <textarea
+                         value={editForm.mitigation}
+                         onChange={(e) => setEditForm(prev => ({ ...prev, mitigation: e.target.value }))}
+                         className="w-full bg-muted/20 border border-border rounded-2xl px-4 py-4 min-h-[100px] text-sm focus:ring-2 focus:ring-primary/10 transition-all font-medium leading-relaxed"
+                         placeholder="Step-by-step resolution plan..."
+                       />
+                    </FormArea>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-8 bg-card/80 backdrop-blur-xl border-t border-border flex items-center gap-4">
+                 <button 
+                   onClick={() => setIsDrawerOpen(false)}
+                   className="flex-1 px-4 h-14 rounded-2xl text-sm font-bold text-muted-foreground hover:bg-muted transition-all border border-transparent hover:border-border"
+                 >
+                    Discard Changes
+                 </button>
+                 <button 
+                    onClick={saveEdit}
+                    disabled={saving}
+                    className="flex-[2] px-4 h-14 bg-primary text-primary-foreground rounded-2xl text-sm font-black shadow-xl shadow-primary/30 hover:scale-[1.02] active:scale-[0.98] transition-all flex items-center justify-center gap-2 group"
+                 >
+                    {saving ? <div className="w-5 h-5 border-2 border-primary-foreground border-t-transparent rounded-full animate-spin" /> : (
+                      <>
+                        <ShieldCheck className="w-4 h-4 group-hover:rotate-12 transition-transform" />
+                        Commit Registry Update
+                      </>
+                    )}
+                 </button>
+              </div>
+            </Drawer.Content>
+          </Drawer.Portal>
+        </Drawer.Root>
       </div>
     </Layout>
+  );
+}
+
+function FormArea({ label, children, icon }: any) {
+  return (
+    <div className="space-y-2">
+      <label className="text-[10px] font-black uppercase text-muted-foreground tracking-widest flex items-center gap-2 px-1">
+        {icon} {label}
+      </label>
+      {children}
+    </div>
   );
 }

@@ -1,111 +1,139 @@
 "use client";
 
-import Link from "next/link";
-import Image from "next/image";
+import * as React from "react";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
-import { useState, useEffect } from "react";
+import { 
+  Bell, 
+  User, 
+  Search,
+  LogOut,
+  Sun,
+  Moon,
+} from "lucide-react";
+
+import { SidebarProvider, SidebarInset, SidebarTrigger } from "./ui/sidebar";
+import { AppSidebar } from "./AppSidebar";
 import NotificationPanel from "./NotificationPanel";
 import CriticalRiskToast from "./CriticalRiskToast";
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [showNotifications, setShowNotifications] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [showNotifications, setShowNotifications] = React.useState(false);
+  const [unreadCount, setUnreadCount] = React.useState(0);
+  const [isDark, setIsDark] = React.useState(true);
 
-  useEffect(() => {
-    // Fetch unread count on mount
+  React.useEffect(() => {
+    const savedTheme = localStorage.getItem("theme");
+    if (savedTheme === "light") {
+      setIsDark(false);
+      document.documentElement.classList.remove("dark");
+    } else {
+      setIsDark(true);
+      document.documentElement.classList.add("dark");
+    }
+  }, []);
+
+  const toggleTheme = () => {
+    const nextDark = !isDark;
+    setIsDark(nextDark);
+    if (nextDark) {
+      document.documentElement.classList.add("dark");
+      localStorage.setItem("theme", "dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+      localStorage.setItem("theme", "light");
+    }
+  };
+
+  React.useEffect(() => {
     fetch("/api/notifications/count")
       .then(r => r.json())
       .then(d => setUnreadCount(d.count || 0))
       .catch(() => { });
   }, []);
 
-  const navigation = [
-    { name: "Dashboard", href: "/dashboard" },
-    { name: "Assessment", href: "/questionnaires" },
-    { name: "Risk Analysis", href: "/risk-analysis" },
-    { name: "Risk Evaluation", href: "/risk-evaluation" },
-    { name: "Risk Treatment", href: "/risk-treatment" },
-    { name: "Risk Matrix", href: "/risk-matrix" },
-    { name: "Report & Documentation", href: "/reports" },
-    { name: "Certificates", href: "/certificates" },
-    { name: "Risk Register", href: "/risks" },
-    { name: "Asset Inventory", href: "/assets" },
-    { name: "Threat Intelligence", href: "/threats" },
-    { name: "Profile", href: "/profile" },
-  ];
-
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100">
+    <SidebarProvider defaultOpen={true}>
+      <div className="flex h-svh w-full bg-background">
+        <AppSidebar />
+        
+        <SidebarInset>
+          {/* Main Content Area */}
+          <div className="flex flex-col h-full overflow-hidden hero-gradient">
+            {/* Top Navigation Bar */}
+            <header className="h-14 border-b border-sidebar-border bg-background/50 backdrop-blur-sm flex items-center justify-between px-6 shrink-0 z-40">
+              <div className="flex items-center gap-4">
+                <SidebarTrigger className="text-muted-foreground hover:bg-sidebar-accent transition-colors" />
+                <div className="h-4 w-px bg-sidebar-border mx-1" />
+                <div className="text-xs font-bold text-muted-foreground uppercase tracking-widest hidden sm:block">
+                   Internal Security Assessment
+                </div>
+              </div>
 
-      <div className="flex">
-        <aside className="w-64 bg-slate-800 border-r border-slate-700 h-screen sticky top-0 flex flex-col">
-          <div className="p-4 border-b border-slate-700 flex items-center justify-center">
-            <div className="w-full flex items-center justify-center">
-              <Image src="/logo2.png" alt="CSRARS Logo" width={180} height={60} className="object-contain" priority />
+              <div className="flex items-center gap-2">
+                 {/* Theme Toggle */}
+                 <div className="relative group mr-1">
+                   <button 
+                     onClick={toggleTheme}
+                     className="p-2 text-muted-foreground hover:bg-sidebar-accent rounded-lg transition-all"
+                     title={`Switch to ${isDark ? 'light' : 'dark'} mode`}
+                   >
+                     {isDark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+                   </button>
+                 </div>
+
+                 {/* Notifications */}
+                 <div className="relative group mr-2">
+                   <button 
+                     onClick={() => setShowNotifications(!showNotifications)}
+                     className="p-2 text-muted-foreground hover:bg-sidebar-accent rounded-lg transition-all relative"
+                     title="Notifications"
+                   >
+                      <Bell className="w-5 h-5" />
+                      {unreadCount > 0 && (
+                        <span className="absolute top-1.5 right-1.5 bg-primary text-primary-foreground text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center ring-2 ring-background">
+                          {unreadCount > 9 ? "9+" : unreadCount}
+                        </span>
+                      )}
+                   </button>
+                   {showNotifications && (
+                      <div className="absolute right-0 top-full mt-2 w-80 z-50">
+                        <NotificationPanel
+                          onClose={() => setShowNotifications(false)}
+                          onCountChange={setUnreadCount}
+                        />
+                      </div>
+                   )}
+                </div>
+
+                <div className="flex items-center gap-3 pl-2 border-l border-sidebar-border">
+                   <div className="text-right hidden md:block">
+                      <p className="text-sm font-bold leading-none text-foreground">Risk Analyst</p>
+                      <p className="text-[10px] font-medium text-muted-foreground mt-1 uppercase tracking-tighter">INSA Official</p>
+                   </div>
+                   <button 
+                      onClick={() => signOut({ callbackUrl: "/login" })}
+                      className="w-10 h-10 rounded-xl bg-secondary flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/5 transition-all group"
+                      title="Sign Out"
+                   >
+                      <LogOut className="w-5 h-5 group-hover:scale-110 transition-transform" />
+                   </button>
+                </div>
+              </div>
+            </header>
+
+            {/* Scrollable Content Container */}
+            <div className="flex-1 overflow-y-auto px-6 py-8 md:px-10 lg:px-12">
+               {children}
             </div>
           </div>
-          <nav className="p-4 flex-1">
-            <ul className="space-y-2">
-              {navigation.map((item) => {
-                const isActive = pathname === item.href;
-                return (
-                  <li key={item.name}>
-                    <Link
-                      href={item.href}
-                      className={`block px-4 py-2 rounded-md transition ${isActive
-                        ? "bg-slate-700 text-white"
-                        : "text-slate-300 hover:bg-slate-700 hover:text-white"
-                        }`}
-                    >
-                      {item.name}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
-
-          {/* Bottom area: Notifications & Sign Out */}
-          <div className="p-4 border-t border-slate-700 space-y-2 relative">
-            <button
-              onClick={() => setShowNotifications(!showNotifications)}
-              className="w-full px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-md transition flex items-center justify-center gap-2 relative"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
-                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
-              </svg>
-              Notifications
-              {unreadCount > 0 && (
-                <span className="absolute top-1 right-2 bg-red-500 text-white text-xs font-bold w-5 h-5 rounded-full flex items-center justify-center">
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              )}
-            </button>
-
-            {showNotifications && (
-              <NotificationPanel
-                onClose={() => setShowNotifications(false)}
-                onCountChange={setUnreadCount}
-              />
-            )}
-
-            <button
-              onClick={() => signOut({ callbackUrl: "/login" })}
-              className="w-full px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-md transition"
-            >
-              Sign Out
-            </button>
-          </div>
-        </aside>
-
-        {/* Main Content */}
-        <main className="flex-1 p-8">{children}</main>
+        </SidebarInset>
       </div>
       <CriticalRiskToast />
-    </div>
+    </SidebarProvider>
   );
 }
+
+
 

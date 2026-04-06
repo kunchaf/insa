@@ -34,15 +34,18 @@ export interface IRiskAnalysis extends Document {
       operational: number;
       tactical: number;
       strategic: number;
+      human: number;
     };
   };
   operational: IQuestionAnalysis[];
   tactical: IQuestionAnalysis[];
   strategic: IQuestionAnalysis[];
+  human: IQuestionAnalysis[];
   summary: {
     operational: any;
     tactical: any;
     strategic: any;
+    human: any;
     overall: any;
   };
   createdAt: Date;
@@ -88,12 +91,14 @@ const RiskAnalysisSchema = new Schema<IRiskAnalysis>(
       levels: {
         operational: Number,
         tactical: Number,
-        strategic: Number
+        strategic: Number,
+        human: Number
       }
     },
     operational: [QuestionAnalysisSchema],
     tactical: [QuestionAnalysisSchema],
     strategic: [QuestionAnalysisSchema],
+    human: [QuestionAnalysisSchema],
     summary: Schema.Types.Mixed
   },
   { timestamps: true }
