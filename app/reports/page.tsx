@@ -3,390 +3,601 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { motion, AnimatePresence } from "framer-motion";
 import Layout from "../components/Layout";
-import { 
-  FileText, 
-  FileSpreadsheet, 
-  Presentation, 
-  File as FileIcon, 
-  Download, 
-  Eye, 
-  Filter,
-  BarChart3,
-  PieChart as PieIcon,
-  ShieldCheck,
-  Building2,
-  Calendar,
-  ChevronRight,
-  Target,
-  Zap,
-  Compass,
-  Users,
-  BrainCircuit,
-  ArrowRight
+import {
+  FileText, FileSpreadsheet, Building2, Calendar, ShieldCheck,
+  BarChart3, Search, RefreshCw, Download, X, Lock,
+  Target, Compass, Zap, Loader2, ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import { jsPDF } from "jspdf";
 import ExcelJS from "exceljs";
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, AlignmentType } from "docx";
 import pptxgen from "pptxgenjs";
-import html2canvas from "html2canvas";
-import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
+import {
+  PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid,
+} from "recharts";
+import type { GeneratedReport, ReportSection } from "@/lib/services/reportGeneratorService";
 
 type Assessment = {
-  _id: string;
-  company: string;
-  category: string;
-  date: string;
-  analyses: Array<{
-    questionId: number;
-    level: string;
-    question: string;
-    answer: string;
-    likelihood: number;
-    impact: number;
-    riskScore: number;
-    riskLevel: string;
-    gap: string;
-    threat: string;
-    mitigation: string;
-    impactLabel: string;
-    impactDescription: string;
-  }>;
+  _id: string; company: string; category: string; date: string;
+  analyses: any[];
+};
+type ReportType = "strategic" | "tactical" | "operational";
+type ExportFmt = "PDF" | "XL" | "PPT" | "DOC";
+
+const REPORT_ACCESS: Record<ReportType, string[]> = {
+  strategic:   ["Director", "Division Head"],
+  tactical:    ["Director", "Division Head", "Risk Analyst"],
+  operational: ["Director", "Division Head", "Risk Analyst", "Staff"],
 };
 
-const RISK_COLORS = {
-  CRITICAL: '#ef4444',
-  HIGH: '#f97316',
-  MEDIUM: '#eab308',
-  LOW: '#22c55e',
+const REPORT_META: Record<ReportType, { label: string; Icon: React.ElementType; color: string; bg: string; border: string; audience: string }> = {
+  strategic:   { label: "Strategic",   Icon: Target,  color: "text-rose-400",  bg: "bg-rose-500/10",  border: "border-rose-500/20",  audience: "Director / Division Head" },
+  tactical:    { label: "Tactical",    Icon: Compass, color: "text-blue-400",  bg: "bg-blue-500/10",  border: "border-blue-500/20",  audience: "Security Manager / Risk Analyst" },
+  operational: { label: "Operational", Icon: Zap,     color: "text-amber-400", bg: "bg-amber-500/10", border: "border-amber-500/20", audience: "Technical Team / All Staff" },
+};
+
+const LEVEL_BADGE: Record<string, string> = {
+  CRITICAL: "bg-red-500/15 text-red-400 border-red-500/25",
+  HIGH:     "bg-orange-500/15 text-orange-400 border-orange-500/25",
+  MEDIUM:   "bg-yellow-500/15 text-yellow-400 border-yellow-500/25",
+  LOW:      "bg-green-500/15 text-green-400 border-green-500/25",
 };
 
 export default function ReportsPage() {
   const { data: session, status } = useSession();
   const router = useRouter();
-
-  const [processedAssessments, setProcessedAssessments] = useState<Assessment[]>([]);
-  const [filteredAssessments, setFilteredAssessments] = useState<Assessment[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedCompany, setSelectedCompany] = useState<string>("");
-  const [selectedDate, setSelectedDate] = useState<string>("");
-  const [selectedAssessment, setSelectedAssessment] = useState<Assessment | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-
-  // Hidden chart ref for capture
   const chartRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (status === "unauthenticated") {
-      router.push("/login");
-    }
-  }, [status, router]);
+  const [assessments, setAssessments] = useState<Assessment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [generating, setGenerating] = useState<string | null>(null); // "id-type"
+  const [openReport, setOpenReport] = useState<{ report: GeneratedReport; assessmentId: string } | null>(null);
+
+  const userRole: string = (session?.user as any)?.role || "";
+  const canAccess = (type: ReportType) => REPORT_ACCESS[type].includes(userRole);
+
+  useEffect(() => { if (status === "unauthenticated") router.push("/login"); }, [status, router]);
 
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
       const res = await fetch("/api/analysis/processed");
       const data = await res.json();
-      setProcessedAssessments(data.success && Array.isArray(data.assessments) ? data.assessments : []);
-    } catch (error) {
-      console.error("Error:", error);
-      toast.error("Failed to load assessment data");
-    } finally {
-      setLoading(false);
-    }
+      setAssessments(data.success && Array.isArray(data.assessments) ? data.assessments : []);
+    } catch { toast.error("Failed to load assessments"); }
+    finally { setLoading(false); }
   }, []);
 
-  useEffect(() => {
-    if (status === "authenticated") fetchData();
-  }, [status, fetchData]);
+  useEffect(() => { if (status === "authenticated") fetchData(); }, [status, fetchData]);
 
-  useEffect(() => {
-    let filtered = [...processedAssessments];
-    if (selectedCompany) filtered = filtered.filter(a => a.company === selectedCompany);
-    if (selectedDate) filtered = filtered.filter(a => new Date(a.date).toISOString().split("T")[0] === selectedDate);
-    setFilteredAssessments(filtered);
-  }, [processedAssessments, selectedCompany, selectedDate]);
+  const filtered = assessments.filter(a =>
+    !search || a.company.toLowerCase().includes(search.toLowerCase())
+  );
 
-  /* ---------------- REPORT GENERATION LOGIC ---------------- */
-
-  const captureChart = async () => {
-    if (!chartRef.current) return null;
-    const canvas = await html2canvas(chartRef.current, { backgroundColor: "#ffffff" });
-    return canvas.toDataURL("image/png");
+  // ── Generate AI report ──────────────────────────────────────────────────────
+  const generateReport = async (assessment: Assessment, type: ReportType) => {
+    if (!canAccess(type)) { toast.error("Access denied"); return; }
+    const key = `${assessment._id}-${type}`;
+    setGenerating(key);
+    try {
+      const res = await fetch("/api/reports/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assessmentId: assessment._id, type }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || "Generation failed");
+      setOpenReport({ report: data.report, assessmentId: assessment._id });
+    } catch (e: any) {
+      toast.error(e.message || "Failed to generate report");
+    } finally {
+      setGenerating(null);
+    }
   };
 
-  const handleDownloadFormat = async (assessment: Assessment, formatType: 'PDF' | 'XL' | 'PPT' | 'DOC') => {
+  // ── Export from generated report ────────────────────────────────────────────
+  const exportReport = async (fmt: ExportFmt) => {
+    if (!openReport) return;
+    const { report } = openReport;
     const promise = new Promise(async (resolve, reject) => {
       try {
-        setSelectedAssessment(assessment);
-        // Small delay to ensure chart renders in the background
-        await new Promise(r => setTimeout(r, 500));
-        const chartImage = await captureChart();
-
-        if (formatType === 'PDF') await generatePDF(assessment, chartImage);
-        else if (formatType === 'XL') await generateXL(assessment, chartImage);
-        else if (formatType === 'PPT') await generatePPT(assessment, chartImage);
-        else if (formatType === 'DOC') await generateDOC(assessment, chartImage);
-        
+        if (fmt === "PDF") await exportPDF(report);
+        else if (fmt === "XL") await exportXL(report);
+        else if (fmt === "PPT") await exportPPT(report);
+        else if (fmt === "DOC") await exportDOC(report);
         resolve(true);
-      } catch (e) {
-        reject(e);
-      }
+      } catch (e) { reject(e); }
     });
-
-    toast.promise(promise, {
-      loading: `Generating ${formatType} Report...`,
-      success: `Report Downloaded!`,
-      error: `Failed to generate ${formatType} report.`,
-    });
+    toast.promise(promise, { loading: `Exporting ${fmt}...`, success: "Downloaded", error: "Export failed" });
   };
 
-  const generatePDF = async (a: Assessment, img: string | null) => {
+  const exportPDF = async (r: GeneratedReport) => {
     const doc = new jsPDF();
-    doc.setFontSize(22);
-    doc.text("Risk Intelligence Report", 20, 20);
-    doc.setFontSize(12);
-    doc.text(`Organization: ${a.company}`, 20, 30);
-    doc.text(`Date: ${new Date(a.date).toLocaleDateString()}`, 20, 37);
-    
-    if (img) doc.addImage(img, 'PNG', 20, 50, 170, 100);
-    
-    let y = 160;
-    a.analyses.slice(0, 5).forEach((an, i) => {
-       if (y > 250) { doc.addPage(); y = 20; }
-       doc.setFontSize(10);
-       doc.setTextColor(100);
-       doc.text(`Question ${i+1}: ${an.question.substring(0, 80)}...`, 20, y);
-       doc.setTextColor(0);
-       doc.text(`Level: ${an.riskLevel} | Score: ${an.riskScore}`, 20, y + 5);
-       y += 15;
-    });
-    doc.save(`INSA_Report_${a.company}.pdf`);
+    let y = 20;
+    const addText = (text: string, size = 10, bold = false, color: [number,number,number] = [30,30,30]) => {
+      doc.setFontSize(size); doc.setTextColor(...color);
+      const lines = doc.splitTextToSize(text, 170);
+      lines.forEach((line: string) => {
+        if (y > 270) { doc.addPage(); y = 20; }
+        doc.text(line, 20, y); y += size * 0.5 + 2;
+      });
+      y += 3;
+    };
+    addText(`INSA — ${r.type.toUpperCase()} REPORT`, 18, true, [20,20,20]);
+    addText(`${r.company} | ${r.category} | ${new Date(r.date).toLocaleDateString()}`, 10, false, [100,100,100]);
+    addText(`Generated: ${new Date(r.generatedAt).toLocaleString()}`, 9, false, [150,150,150]);
+    y += 5;
+    addText("EXECUTIVE SUMMARY", 12, true, [30,30,30]);
+    addText(r.executiveSummary, 10);
+    y += 4;
+    for (const section of r.sections) {
+      if (y > 250) { doc.addPage(); y = 20; }
+      addText(section.title.toUpperCase(), 12, true, [30,30,30]);
+      if (section.type === "paragraph") {
+        addText(section.content, 10);
+      } else if (section.type === "table" && section.data?.rows) {
+        addText(section.content, 10, false, [100,100,100]);
+        const headers = section.data.headers as string[];
+        const rows = section.data.rows as string[][];
+        const colW = 170 / headers.length;
+        doc.setFontSize(8); doc.setTextColor(50,50,50);
+        headers.forEach((h, i) => doc.text(h, 20 + i * colW, y));
+        y += 6;
+        rows.slice(0, 20).forEach(row => {
+          if (y > 270) { doc.addPage(); y = 20; }
+          doc.setTextColor(80,80,80);
+          row.forEach((cell, i) => {
+            const txt = doc.splitTextToSize(String(cell).substring(0, 40), colW - 2);
+            doc.text(txt[0] || "", 20 + i * colW, y);
+          });
+          y += 7;
+        });
+        y += 4;
+      } else if (section.type === "list" && section.data?.items) {
+        addText(section.content, 10, false, [100,100,100]);
+        section.data.items.forEach((item: any) => {
+          if (y > 270) { doc.addPage(); y = 20; }
+          addText(`• [${item.level}] ${item.title}`, 9);
+          addText(`  Action: ${item.action}`, 9, false, [100,100,100]);
+        });
+      } else {
+        addText(section.content, 10, false, [100,100,100]);
+      }
+    }
+    doc.save(`INSA_${r.type}_${r.company}.pdf`);
   };
 
-  const generateXL = async (a: Assessment, img: string | null) => {
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet("Risk Assessment");
-    sheet.columns = [
-      { header: "Question", key: "q", width: 50 },
-      { header: "Risk Level", key: "level", width: 15 },
-      { header: "Likelihood", key: "l", width: 12 },
-      { header: "Impact", key: "i", width: 12 },
-      { header: "Score", key: "s", width: 10 },
-      { header: "Mitigation Strategy", key: "mit", width: 40 },
-    ];
-    a.analyses.forEach(an => {
-      sheet.addRow({ q: an.question, level: an.riskLevel, l: an.likelihood, i: an.impact, s: an.riskScore, mit: an.mitigation });
-    });
-    
-    if (img) {
-      const imageId = workbook.addImage({ base64: img, extension: 'png' });
-      sheet.addImage(imageId, 'H2:P15');
+  const exportXL = async (r: GeneratedReport) => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(`${r.type} Report`);
+    ws.addRow([`INSA — ${r.type.toUpperCase()} REPORT`]);
+    ws.addRow([`${r.company} | ${r.category} | ${new Date(r.date).toLocaleDateString()}`]);
+    ws.addRow([]);
+    ws.addRow(["EXECUTIVE SUMMARY"]);
+    ws.addRow([r.executiveSummary]);
+    ws.addRow([]);
+    for (const section of r.sections) {
+      ws.addRow([section.title.toUpperCase()]);
+      if (section.type === "paragraph" || section.type === "chart") {
+        ws.addRow([section.content]);
+      } else if (section.type === "table" && section.data?.rows) {
+        ws.addRow([section.content]);
+        ws.addRow(section.data.headers);
+        section.data.rows.forEach((row: string[]) => ws.addRow(row));
+      } else if (section.type === "list" && section.data?.items) {
+        section.data.items.forEach((item: any) => ws.addRow([`[${item.level}] ${item.title}`, item.action]));
+      }
+      ws.addRow([]);
     }
-    
-    const buffer = await workbook.xlsx.writeBuffer();
-    const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    ws.columns = [{ width: 60 }, { width: 20 }, { width: 20 }, { width: 40 }, { width: 20 }, { width: 40 }, { width: 50 }];
+    const buf = await wb.xlsx.writeBuffer();
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `INSA_Report_${a.company}.xlsx`;
+    link.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    link.download = `INSA_${r.type}_${r.company}.xlsx`;
     link.click();
   };
 
-  const generatePPT = async (a: Assessment, img: string | null) => {
+  const exportPPT = async (r: GeneratedReport) => {
     const pres = new pptxgen();
-    let slide = pres.addSlide();
-    slide.addText("Executive Risk Summary", { x: 0.5, y: 0.5, fontSize: 32, bold: true, color: "363636" });
-    slide.addText(`Organization: ${a.company}`, { x: 0.5, y: 1.2, fontSize: 18 });
-    if (img) slide.addImage({ data: img, x: 0.5, y: 1.8, w: 8, h: 4 });
-
-    a.analyses.slice(0, 3).forEach((an, i) => {
-      let s = pres.addSlide();
-      s.addText(`Finding #${i+1}`, { x: 0.5, y: 0.5, fontSize: 24, bold: true });
-      s.addText(an.question, { x: 0.5, y: 1, w: 9, h: 1, fontSize: 14 });
-      s.addText(`Impact: ${an.impactLabel}`, { x: 0.5, y: 2.5, fontSize: 12, color: "FF0000" });
-      s.addText(`Resolution: ${an.mitigation}`, { x: 0.5, y: 3.5, w: 9, h: 2, fontSize: 12 });
-    });
-    pres.writeFile({ fileName: `INSA_Presentation_${a.company}.pptx` });
+    const s1 = pres.addSlide();
+    s1.addText(`INSA — ${r.type.toUpperCase()} REPORT`, { x: 0.5, y: 0.5, fontSize: 24, bold: true });
+    s1.addText(`${r.company} | ${r.category}`, { x: 0.5, y: 1.2, fontSize: 14, color: "64748b" });
+    s1.addText(`Generated: ${new Date(r.generatedAt).toLocaleDateString()}`, { x: 0.5, y: 1.6, fontSize: 11, color: "94a3b8" });
+    const s2 = pres.addSlide();
+    s2.addText("Executive Summary", { x: 0.5, y: 0.3, fontSize: 20, bold: true });
+    s2.addText(r.executiveSummary, { x: 0.5, y: 1, w: 9, fontSize: 12 });
+    for (const section of r.sections) {
+      if (section.type === "paragraph") {
+        const s = pres.addSlide();
+        s.addText(section.title, { x: 0.5, y: 0.3, fontSize: 18, bold: true });
+        s.addText(section.content, { x: 0.5, y: 1, w: 9, fontSize: 11 });
+      } else if (section.type === "table" && section.data?.rows) {
+        const s = pres.addSlide();
+        s.addText(section.title, { x: 0.5, y: 0.2, fontSize: 16, bold: true });
+        const tableData = [
+          section.data.headers.map((h: string) => ({ text: h, options: { bold: true, fill: "1e293b", color: "ffffff" } })),
+          ...section.data.rows.slice(0, 10).map((row: string[]) => row.map((cell: string) => ({ text: cell.substring(0, 40) }))),
+        ];
+        s.addTable(tableData, { x: 0.3, y: 0.8, w: 9.4, fontSize: 9 });
+      }
+    }
+    pres.writeFile({ fileName: `INSA_${r.type}_${r.company}.pptx` });
   };
 
-  const generateDOC = async (a: Assessment, img: string | null) => {
-    const sections = [
-      new Paragraph({ text: "INTERNAL SECURITY ASSESSMENT REPORT", heading: HeadingLevel.HEADING_1, alignment: AlignmentType.CENTER }),
-      new Paragraph({ text: `Organization: ${a.company}`, spacing: { before: 200 } }),
-      new Paragraph({ text: `Generated: ${new Date().toLocaleDateString()}` }),
+  const exportDOC = async (r: GeneratedReport) => {
+    const children: any[] = [
+      new Paragraph({ text: `INSA — ${r.type.toUpperCase()} REPORT`, heading: HeadingLevel.HEADING_1, alignment: AlignmentType.CENTER }),
+      new Paragraph({ text: `${r.company} | ${r.category} | ${new Date(r.date).toLocaleDateString()}` }),
+      new Paragraph({ text: `Generated: ${new Date(r.generatedAt).toLocaleString()}` }),
+      new Paragraph({ text: "" }),
+      new Paragraph({ text: "EXECUTIVE SUMMARY", heading: HeadingLevel.HEADING_2 }),
+      new Paragraph({ children: [new TextRun({ text: r.executiveSummary, size: 20 })] }),
+      new Paragraph({ text: "" }),
     ];
-
-    if (img) {
-      // Note: docx image handling is complex and usually requires buffer for web.
-      // For simplicity in this env, we'll focus on text structure.
-      sections.push(new Paragraph({ text: "[Analytical Intelligence Visualization Map Included in Full Version]", spacing: { before: 400 } }));
+    for (const section of r.sections) {
+      children.push(new Paragraph({ text: section.title, heading: HeadingLevel.HEADING_2 }));
+      if (section.type === "paragraph" || section.type === "chart") {
+        children.push(new Paragraph({ children: [new TextRun({ text: section.content, size: 20 })] }));
+      } else if (section.type === "table" && section.data?.rows) {
+        children.push(new Paragraph({ children: [new TextRun({ text: section.content, size: 18, italics: true })] }));
+        children.push(new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            new TableRow({ children: section.data.headers.map((h: string) => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: h, bold: true, size: 18 })] })] })) }),
+            ...section.data.rows.map((row: string[]) => new TableRow({ children: row.map((cell: string) => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: cell, size: 16 })] })] })) })),
+          ],
+        }));
+      } else if (section.type === "list" && section.data?.items) {
+        section.data.items.forEach((item: any) => {
+          children.push(new Paragraph({ children: [new TextRun({ text: `[${item.level}] ${item.title}`, bold: true, size: 18 })] }));
+          children.push(new Paragraph({ children: [new TextRun({ text: `Action: ${item.action}`, size: 16 })] }));
+        });
+      }
+      children.push(new Paragraph({ text: "" }));
     }
-
-    const table = new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
-      rows: [
-        new TableRow({ children: [
-          new TableCell({ children: [new Paragraph("Question")] }),
-          new TableCell({ children: [new Paragraph("Level")] }),
-          new TableCell({ children: [new Paragraph("Mitigation")] }),
-        ]}),
-        ...a.analyses.slice(0, 10).map(an => new TableRow({ children: [
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: an.question, size: 18 })] })] }),
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: an.riskLevel, size: 18 })] })] }),
-          new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: an.mitigation, size: 18 })] })] }),
-        ]}))
-      ]
-    });
-
-    const doc = new Document({ sections: [{ children: [...sections, new Paragraph({ text: "", spacing: { before: 400 } }), table] }] });
+    const doc = new Document({ sections: [{ children }] });
     const blob = await Packer.toBlob(doc);
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `INSA_Formal_Report_${a.company}.docx`;
+    link.download = `INSA_${r.type}_${r.company}.docx`;
     link.click();
   };
 
-  const uniqueCompanies = Array.from(new Set(processedAssessments.map(a => a.company)));
-  const uniqueDates = Array.from(new Set(processedAssessments.map(a => new Date(a.date).toISOString().split("T")[0]))).sort().reverse();
-
-  if (loading) {
-    return (
-      <Layout>
-        <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
-          <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-          <p className="text-muted-foreground animate-pulse font-medium">Preparing Intelligence Hub...</p>
-        </div>
-      </Layout>
-    );
-  }
-
-  const chartData = selectedAssessment ? [
-    { name: 'Critical', value: selectedAssessment.analyses.filter(an => an.riskLevel === 'CRITICAL').length, color: '#ef4444' },
-    { name: 'High', value: selectedAssessment.analyses.filter(an => an.riskLevel === 'HIGH').length, color: '#f97316' },
-    { name: 'Medium', value: selectedAssessment.analyses.filter(an => an.riskLevel === 'MEDIUM').length, color: '#eab308' },
-    { name: 'Low', value: selectedAssessment.analyses.filter(an => an.riskLevel === 'LOW').length, color: '#22c55e' },
-  ].filter(d => d.value > 0) : [];
-
+  if (loading) return (
+    <Layout>
+      <div className="flex flex-col items-center justify-center h-[60vh] gap-4">
+        <div className="w-10 h-10 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+        <p className="text-muted-foreground text-sm animate-pulse">Loading reports...</p>
+      </div>
+    </Layout>
+  );
   if (!session) return null;
-
-  const TIERS = [
-    { type: 'strategic', label: 'Strategic Intel', icon: Target, desc: 'High-level business & compliance ROI.', color: 'text-rose-500', bg: 'bg-rose-500/10', allowedRoles: ['Director', 'Division Head'] },
-    { type: 'operational', label: 'Operational Sync', icon: Zap, desc: 'Process continuity & department flow.', color: 'text-amber-500', bg: 'bg-amber-500/10', allowedRoles: ['Director', 'Division Head', 'Risk Analyst', 'Staff'] },
-    { type: 'tactical', label: 'Tactical Defensive', icon: Compass, desc: 'Technical gaps & immediate patches.', color: 'text-blue-500', bg: 'bg-blue-500/10', allowedRoles: ['Director', 'Division Head'] },
-    { type: 'human', label: 'Human Factors', icon: Users, desc: 'Phishing culture & awareness training.', color: 'text-emerald-500', bg: 'bg-emerald-500/10', allowedRoles: ['Director', 'Division Head', 'Risk Analyst', 'Staff'] },
-  ].filter(t => t.allowedRoles.includes((session?.user as any)?.role || ''));
 
   return (
     <Layout>
-      <div className="max-w-[1600px] mx-auto space-y-12 animate-fade-in pb-20 px-6">
+      <div className="max-w-[1100px] mx-auto space-y-6">
+
         {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-8 pt-6">
-          <div className="space-y-4">
-             <div className="flex items-center gap-2 text-primary text-[10px] font-black uppercase tracking-[0.3em] px-3.5 py-2 bg-primary/10 w-fit rounded-xl border border-primary/20 shadow-sm">
-                <BrainCircuit className="w-4 h-4" /> Cognitive Intelligence Portal
-             </div>
-            <h1 className="text-6xl font-black tracking-tighter text-foreground leading-[0.9]">
-              Risk Reporting <span className="text-muted-foreground/30">&</span> Analysis
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-black tracking-tight text-foreground flex items-center gap-3">
+              <BarChart3 className="w-8 h-8 text-primary" /> Reports
             </h1>
-            <p className="text-muted-foreground text-lg max-w-xl font-medium leading-relaxed">
-              Synthesize multi-tier security evaluations for stakeholders across the enterprise.
+            <p className="text-muted-foreground text-sm mt-1">
+              AI-generated reports — select a type to generate, read, and download.
             </p>
           </div>
-
-          <div className="flex items-center gap-6 bg-card/30 backdrop-blur-3xl border border-border/50 p-3 rounded-[32px] shadow-2xl">
-             <div className="flex items-center gap-3 pl-4 mr-6 border-r border-border/30">
-                <Filter className="w-5 h-5 text-primary" />
-                <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">Global Sieve</span>
-             </div>
-             <select 
-               value={selectedCompany} 
-               onChange={(e) => setSelectedCompany(e.target.value)}
-               className="bg-transparent text-sm font-black outline-none cursor-pointer hover:text-primary transition-all pr-8 appearance-none"
-             >
-               <option value="">All Organizations</option>
-               {uniqueCompanies.map(c => <option key={c} value={c}>{c}</option>)}
-             </select>
-          </div>
+          <button onClick={fetchData} className="flex items-center gap-2 px-4 py-2 bg-card border border-border rounded-xl text-sm font-bold hover:bg-muted transition-all">
+            <RefreshCw className="w-4 h-4" /> Refresh
+          </button>
         </div>
 
-        {/* Categories List */}
-        <div className="space-y-16">
-           {filteredAssessments.length > 0 ? (
-             filteredAssessments.map(assessment => (
-               <div key={assessment._id} className="space-y-8 p-10 rounded-[50px] bg-card/40 border border-border/50 shadow-2xl relative overflow-hidden group">
-                  <div className="absolute top-0 right-0 w-64 h-64 bg-primary/5 rounded-bl-[200px] -mr-32 -mt-32 opacity-0 group-hover:opacity-100 transition-all duration-700" />
-                  
-                  <div className="flex flex-col md:flex-row md:items-center gap-8 relative z-10">
-                     <div className="w-24 h-24 bg-card glass border border-border shadow-2xl rounded-[32px] flex items-center justify-center text-primary group-hover:scale-110 transition-transform duration-500 group-hover:rotate-6">
-                        <Building2 className="w-10 h-10" />
-                     </div>
-                     <div className="space-y-2">
-                        <div className="flex items-center gap-3">
-                           <h2 className="text-4xl font-black text-foreground tracking-tighter">{assessment.company}</h2>
-                           <div className="px-3 py-1 bg-emerald-500/10 text-emerald-500 rounded-full text-[9px] font-black uppercase tracking-widest border border-emerald-500/20">Active Analysis</div>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest opacity-60">
-                           <span className="flex items-center gap-1.5"><Calendar className="w-3.5 h-3.5" /> Generated: {new Date(assessment.date).toLocaleDateString()}</span>
-                           <div className="w-1.5 h-1.5 bg-border rounded-full" />
-                           <span className="flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5" /> Domain: {assessment.category}</span>
-                           <div className="w-1.5 h-1.5 bg-border rounded-full" />
-                           <span className="flex items-center gap-1.5 text-primary"><BrainCircuit className="w-3.5 h-3.5" /> Cognitive Synthesis Complete</span>
-                        </div>
-                     </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                     {TIERS.map(tier => (
-                        <button 
-                           key={tier.type}
-                           onClick={() => router.push(`/reports/${tier.type}/${assessment._id}?format=pdf`)}
-                           className="group text-left bg-card glass border border-border rounded-[40px] p-8 shadow-sm hover:shadow-2xl hover:border-primary/20 hover:-translate-y-2 transition-all duration-500 relative overflow-hidden flex flex-col h-full"
-                        >
-                           <div className="absolute top-0 right-0 p-8 opacity-[0.03] group-hover:opacity-10 transition-opacity">
-                              <tier.icon className="w-24 h-24" />
-                           </div>
-
-                           <div className={`p-4 ${tier.bg} ${tier.color} rounded-2xl w-fit mb-6 border border-current/10 shadow-sm group-hover:scale-110 transition-transform`}>
-                              <tier.icon className="w-6 h-6" />
-                           </div>
-
-                           <h3 className="text-xl font-black text-foreground tracking-tight mb-3 pr-8 leading-none">{tier.label}</h3>
-                           <p className="text-xs font-bold text-muted-foreground leading-relaxed flex-grow opacity-60">
-                              {tier.desc}
-                           </p>
-                           
-                           <div className="mt-8 flex items-center gap-2 text-primary font-black text-[10px] uppercase tracking-widest group-hover:gap-4 transition-all">
-                              Initiate Synthesis <ArrowRight className="w-4 h-4" />
-                           </div>
-                        </button>
-                     ))}
-                  </div>
-               </div>
-             ))
-           ) : (
-             <div className="py-40 text-center">
-                <div className="w-32 h-32 bg-primary/5 rounded-full flex items-center justify-center mx-auto mb-10 border border-primary/10">
-                   <Calendar className="w-14 h-14 text-muted-foreground opacity-20" />
+        {/* Report type legend */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {(Object.entries(REPORT_META) as [ReportType, typeof REPORT_META[ReportType]][]).map(([type, meta]) => (
+            <div key={type} className={`flex items-start gap-3 p-4 rounded-2xl border ${meta.border} ${meta.bg} ${!canAccess(type) ? "opacity-40" : ""}`}>
+              <div className={`p-2 rounded-xl border ${meta.border} shrink-0`}>
+                <meta.Icon className={`w-4 h-4 ${meta.color}`} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className={`text-xs font-black ${meta.color}`}>{meta.label}</p>
+                  {!canAccess(type) && <Lock className="w-3 h-3 text-muted-foreground" />}
                 </div>
-                <h3 className="text-4xl font-black text-foreground tracking-tighter">Persistence Void</h3>
-                <p className="text-muted-foreground font-medium text-lg mt-4">No security intelligence corresponds to your current sieve parameters.</p>
-             </div>
-           )}
+                <p className="text-[10px] text-muted-foreground/60 font-bold uppercase tracking-widest mt-0.5">{meta.audience}</p>
+              </div>
+            </div>
+          ))}
         </div>
+
+        {/* Search */}
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search organization..."
+            className="w-full bg-card border border-border rounded-xl pl-10 pr-4 h-10 text-sm outline-none focus:ring-2 focus:ring-primary/30" />
+        </div>
+
+        {/* Assessment list */}
+        {filtered.length === 0 ? (
+          <div className="bg-card border-2 border-dashed border-border rounded-2xl p-16 text-center">
+            <FileText className="w-10 h-10 text-muted-foreground mx-auto mb-3 opacity-30" />
+            <p className="font-black text-foreground">No assessments found</p>
+            <p className="text-muted-foreground text-sm mt-1">Run an analysis first to generate reports.</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {filtered.map((a, i) => {
+              const c = {
+                critical: a.analyses.filter((x: any) => x.riskLevel === "CRITICAL").length,
+                high:     a.analyses.filter((x: any) => x.riskLevel === "HIGH").length,
+                total:    a.analyses.length,
+              };
+              return (
+                <motion.div key={a._id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
+                  className="bg-card border border-border rounded-2xl overflow-hidden">
+
+                  {/* Card header */}
+                  <div className="flex items-center gap-4 p-5 border-b border-border/50">
+                    <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                      <Building2 className="w-5 h-5 text-primary" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-black text-foreground text-base leading-none">{a.company}</p>
+                      <div className="flex items-center gap-3 mt-1 flex-wrap">
+                        <span className="text-[10px] text-muted-foreground flex items-center gap-1"><Calendar className="w-3 h-3" />{new Date(a.date).toLocaleDateString()}</span>
+                        <span className="text-[10px] text-muted-foreground flex items-center gap-1"><ShieldCheck className="w-3 h-3" />{a.category}</span>
+                        <span className="text-[10px] text-muted-foreground">{c.total} risks</span>
+                        {c.critical > 0 && <span className="text-[10px] text-red-400 font-black">{c.critical} critical</span>}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Report type buttons */}
+                  <div className="divide-y divide-border/30">
+                    {(Object.entries(REPORT_META) as [ReportType, typeof REPORT_META[ReportType]][]).map(([type, meta]) => {
+                      const accessible = canAccess(type);
+                      const key = `${a._id}-${type}`;
+                      const isGenerating = generating === key;
+                      return (
+                        <div key={type} className={`flex items-center justify-between gap-4 px-5 py-3 ${!accessible ? "opacity-40" : ""}`}>
+                          <div className="flex items-center gap-3">
+                            <div className={`p-1.5 rounded-lg border ${meta.border} ${meta.bg}`}>
+                              <meta.Icon className={`w-3.5 h-3.5 ${meta.color}`} />
+                            </div>
+                            <div>
+                              <p className="text-xs font-black text-foreground">{meta.label} Report</p>
+                              <p className="text-[10px] text-muted-foreground">{meta.audience}</p>
+                            </div>
+                          </div>
+                          <button
+                            disabled={!accessible || isGenerating}
+                            onClick={() => generateReport(a, type)}
+                            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all border ${
+                              accessible
+                                ? `${meta.bg} ${meta.border} ${meta.color} hover:scale-105 active:scale-95`
+                                : "bg-muted border-border text-muted-foreground cursor-not-allowed"
+                            }`}
+                          >
+                            {isGenerating ? (
+                              <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Generating...</>
+                            ) : (
+                              <><ChevronRight className="w-3.5 h-3.5" /> Generate & Read</>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              );
+            })}
+          </div>
+        )}
       </div>
-      {/* Floating Chat Collaboration Trigger */}
-      <div className="fixed bottom-10 right-10 z-50">
-         <button className="w-16 h-16 bg-primary text-primary-foreground rounded-[24px] shadow-2xl shadow-primary/40 flex items-center justify-center group hover:scale-110 hover:-translate-y-2 transition-all duration-300">
-            <div className="absolute -top-3 -right-3 px-3 py-1 bg-red-500 text-white rounded-full text-[9px] font-black animate-bounce border-2 border-background">3</div>
-            <Users className="w-7 h-7 group-hover:rotate-12 transition-transform" />
-         </button>
-         <div className="absolute bottom-full right-0 mb-6 bg-card glass border border-border p-6 rounded-[32px] w-[300px] shadow-2xl opacity-0 scale-95 pointer-events-none group-hover:opacity-100 group-hover:scale-100 transition-all text-left">
-            <p className="text-[10px] font-black text-primary uppercase tracking-widest mb-2">Collaboration Active</p>
-            <p className="text-xs font-bold text-foreground leading-relaxed">3 Division Heads are currently reviewing the Cyber Threat Landscape. Join the briefing now.</p>
-         </div>
-      </div>
+
+      {/* ── Report Reader Modal ── */}
+      <AnimatePresence>
+        {openReport && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => setOpenReport(null)}>
+            <motion.div initial={{ scale: 0.95, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, y: 20 }}
+              onClick={e => e.stopPropagation()}
+              className="bg-card border border-border rounded-2xl w-full max-w-5xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+
+              {/* Modal header */}
+              {(() => {
+                const meta = REPORT_META[openReport.report.type];
+                return (
+                  <div className={`flex items-center justify-between px-6 py-4 border-b border-border ${meta.bg}`}>
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-xl border ${meta.border}`}>
+                        <meta.Icon className={`w-5 h-5 ${meta.color}`} />
+                      </div>
+                      <div>
+                        <p className="font-black text-foreground">{meta.label} Report — {openReport.report.company}</p>
+                        <p className="text-[10px] text-muted-foreground">{openReport.report.category} · {new Date(openReport.report.date).toLocaleDateString()} · AI Generated</p>
+                      </div>
+                    </div>
+                    <button onClick={() => setOpenReport(null)} className="p-2 hover:bg-muted rounded-xl transition-all">
+                      <X className="w-4 h-4 text-muted-foreground" />
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {/* Modal body */}
+              <div className="overflow-y-auto flex-1 p-6">
+                <ReportViewer report={openReport.report} />
+              </div>
+
+              {/* Modal footer */}
+              <div className="px-6 py-4 border-t border-border bg-muted/10 flex items-center gap-2 flex-wrap">
+                <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mr-2">Export as:</span>
+                {(["PDF", "XL", "PPT", "DOC"] as ExportFmt[]).map(fmt => (
+                  <button key={fmt} onClick={() => exportReport(fmt)}
+                    className="flex items-center gap-1.5 px-4 py-2 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 rounded-xl text-xs font-black transition-all hover:scale-105">
+                    <Download className="w-3.5 h-3.5" /> {fmt}
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </Layout>
   );
 }
 
+// ── Report Viewer ─────────────────────────────────────────────────────────────
+function ReportViewer({ report }: { report: GeneratedReport }) {
+  const meta = REPORT_META[report.type];
+
+  return (
+    <div className="space-y-8 max-w-4xl mx-auto">
+
+      {/* Executive Summary */}
+      <div className={`p-6 rounded-2xl border ${meta.border} ${meta.bg}`}>
+        <p className={`text-[10px] font-black uppercase tracking-widest mb-3 ${meta.color}`}>Executive Summary</p>
+        <p className="text-sm text-foreground leading-relaxed font-medium">{report.executiveSummary}</p>
+      </div>
+
+      {/* Sections */}
+      {report.sections.map((section, i) => (
+        <motion.div key={i} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.08 }}
+          className="space-y-4">
+
+          {/* Section title */}
+          <div className="flex items-center gap-3">
+            <div className={`w-1 h-6 rounded-full ${meta.color.replace("text-", "bg-")}`} />
+            <h3 className="font-black text-foreground text-base">{section.title}</h3>
+          </div>
+
+          {/* Paragraph */}
+          {section.type === "paragraph" && (
+            <div className="bg-muted/10 border border-border/50 rounded-xl p-5">
+              <p className="text-sm text-foreground/85 leading-relaxed">{section.content}</p>
+            </div>
+          )}
+
+          {/* Chart section */}
+          {section.type === "chart" && (
+            <div className="bg-muted/10 border border-border/50 rounded-xl p-5">
+              <p className="text-xs text-muted-foreground mb-4 italic">{section.content}</p>
+              {section.data?.chartType === "pie" && (
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={report.chartData.riskDistribution} dataKey="value" nameKey="name"
+                        cx="50%" cy="50%" innerRadius={60} outerRadius={100} paddingAngle={3}>
+                        {report.chartData.riskDistribution.map((d, idx) => <Cell key={idx} fill={d.color} />)}
+                      </Pie>
+                      <Tooltip formatter={(v, n) => [v, n]} />
+                      <Legend />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+              {section.data?.chartType === "bar" && report.chartData.riskByLevel && (
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={report.chartData.riskByLevel} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
+                      <XAxis dataKey="level" tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} />
+                      <Tooltip />
+                      <Legend />
+                      <Bar dataKey="critical" fill="#ef4444" radius={[4,4,0,0]} />
+                      <Bar dataKey="high"     fill="#f97316" radius={[4,4,0,0]} />
+                      <Bar dataKey="medium"   fill="#eab308" radius={[4,4,0,0]} />
+                      <Bar dataKey="low"      fill="#22c55e" radius={[4,4,0,0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+              {section.data?.chartType === "scoreBar" && report.chartData.scoreDistribution && (
+                <div className="h-56">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={report.chartData.scoreDistribution} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" opacity={0.3} />
+                      <XAxis dataKey="range" tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} />
+                      <Tooltip />
+                      <Bar dataKey="count" fill="hsl(var(--primary))" radius={[4,4,0,0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Table */}
+          {section.type === "table" && section.data?.rows && (
+            <div className="bg-muted/10 border border-border/50 rounded-xl overflow-hidden">
+              {section.content && (
+                <p className="text-xs text-muted-foreground italic px-4 pt-4 pb-2">{section.content}</p>
+              )}
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-border bg-muted/30">
+                      {section.data.headers.map((h: string, idx: number) => (
+                        <th key={idx} className="px-4 py-3 text-left font-black text-muted-foreground uppercase tracking-widest text-[9px]">{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {section.data.rows.map((row: string[], ri: number) => (
+                      <tr key={ri} className="border-b border-border/30 hover:bg-muted/20 transition-colors">
+                        {row.map((cell: string, ci: number) => (
+                          <td key={ci} className={`px-4 py-3 text-foreground/80 leading-snug ${
+                            ci === 1 && Object.keys(LEVEL_BADGE).includes(cell)
+                              ? `font-black text-[10px] uppercase` : ""
+                          }`}>
+                            {ci === 1 && Object.keys(LEVEL_BADGE).includes(cell) ? (
+                              <span className={`px-2 py-0.5 rounded-full border text-[9px] ${LEVEL_BADGE[cell] || ""}`}>{cell}</span>
+                            ) : cell}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* List */}
+          {section.type === "list" && section.data?.items && (
+            <div className="space-y-2">
+              {section.content && <p className="text-xs text-muted-foreground italic">{section.content}</p>}
+              {section.data.items.map((item: any, idx: number) => (
+                <div key={idx} className="bg-muted/10 border border-border/50 rounded-xl p-4 flex items-start gap-3">
+                  <span className={`text-[9px] font-black uppercase px-2 py-1 rounded-full border shrink-0 mt-0.5 ${LEVEL_BADGE[item.level] || ""}`}>
+                    {item.level}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-foreground leading-snug">{item.title}</p>
+                    <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{item.action}</p>
+                  </div>
+                  <span className="text-[10px] font-black text-muted-foreground shrink-0">Score: {item.score}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </motion.div>
+      ))}
+
+      {/* Footer */}
+      <div className="pt-4 border-t border-border/50 flex items-center justify-between text-[10px] text-muted-foreground/50">
+        <span>INSA — Cyber Security Risk Analysis & Reporting System (CSRARS)</span>
+        <span>Generated {new Date(report.generatedAt).toLocaleString()}</span>
+      </div>
+    </div>
+  );
+}

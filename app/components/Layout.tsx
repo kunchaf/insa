@@ -22,6 +22,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [showNotifications, setShowNotifications] = React.useState(false);
   const [unreadCount, setUnreadCount] = React.useState(0);
   const [isDark, setIsDark] = React.useState(true);
+  const [notifKey, setNotifKey] = React.useState(0); // forces panel to re-fetch
 
   React.useEffect(() => {
     const savedTheme = localStorage.getItem("theme");
@@ -46,11 +47,68 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     }
   };
 
-  React.useEffect(() => {
+  // Fetch initial count
+  const fetchCount = React.useCallback(() => {
     fetch("/api/notifications/count")
       .then(r => r.json())
       .then(d => setUnreadCount(d.count || 0))
-      .catch(() => { });
+      .catch(() => {});
+  }, []);
+
+  React.useEffect(() => {
+    fetchCount();
+  }, [fetchCount]);
+
+  // Single SSE connection for the whole app — updates badge and panel
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    let es: EventSource | null = null;
+    let retryTimeout: ReturnType<typeof setTimeout>;
+
+    const connect = () => {
+      es = new EventSource("/api/notifications/stream");
+
+      es.addEventListener("notification", () => {
+        fetchCount();
+        // If panel is open, force it to re-fetch
+        setNotifKey(k => k + 1);
+      });
+
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        // Reconnect after 5s
+        retryTimeout = setTimeout(connect, 5000);
+      };
+    };
+
+    connect();
+    return () => {
+      es?.close();
+      clearTimeout(retryTimeout);
+    };
+  }, [fetchCount]);
+
+  // Periodic threat digest — checks for new external/internal threats every 5 minutes
+  React.useEffect(() => {
+    const runDigest = () => {
+      fetch("/api/threats/digest").catch(() => {});
+    };
+    // Run once after 30s on mount, then every 5 minutes
+    const initial = setTimeout(runDigest, 30_000);
+    const interval = setInterval(runDigest, 5 * 60_000);
+    return () => { clearTimeout(initial); clearInterval(interval); };
+  }, []);
+
+  // Periodic threat news fetch — pulls CISA + AI intel every 30 minutes
+  React.useEffect(() => {
+    const runNewsFetch = () => {
+      fetch("/api/threats/news", { method: "POST" }).catch(() => {});
+    };
+    // First run after 60s (let app settle), then every 30 minutes
+    const initial = setTimeout(runNewsFetch, 60_000);
+    const interval = setInterval(runNewsFetch, 30 * 60_000);
+    return () => { clearTimeout(initial); clearInterval(interval); };
   }, []);
 
   return (
@@ -84,7 +142,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                  </div>
 
                  {/* Notifications */}
-                 <div className="relative group mr-2">
+                 <div className="relative mr-2">
                    <button 
                      onClick={() => setShowNotifications(!showNotifications)}
                      className="p-2 text-muted-foreground hover:bg-sidebar-accent rounded-lg transition-all relative"
@@ -98,8 +156,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                       )}
                    </button>
                    {showNotifications && (
-                      <div className="absolute right-0 top-full mt-2 w-80 z-50">
+                      <div className="absolute right-0 top-full mt-2 w-96 z-50">
                         <NotificationPanel
+                          key={notifKey}
                           onClose={() => setShowNotifications(false)}
                           onCountChange={setUnreadCount}
                         />

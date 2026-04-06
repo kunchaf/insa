@@ -73,30 +73,18 @@ const data = {
     },
     {
       title: "Reports",
-      url: "#",
+      url: "/reports",
       icon: BarChart2,
-      items: [
-        {
-          title: "Strategic",
-          url: "/reports/strategic",
-          description: "High-level Executive summaries"
-        },
-        {
-          title: "Tactical",
-          url: "/reports/tactical",
-          description: "Security Manager detailing"
-        },
-        {
-          title: "Operational",
-          url: "/reports/operational",
-          description: "Technical action items"
-        },
-      ],
     },
     {
       title: "Human Awareness",
       url: "/awareness",
       icon: User,
+    },
+    {
+      title: "Threat News",
+      url: "/threats/news",
+      icon: ShieldAlert,
     },
   ],
   secondary: [

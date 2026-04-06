@@ -13,6 +13,7 @@ export interface IThreatIntelligence extends Document {
     threatWeight: number;
     rawData: any;
     fetchedAt: Date;
+    notified: boolean;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -39,6 +40,7 @@ const ThreatIntelligenceSchema = new Schema<IThreatIntelligence>(
         threatWeight: { type: Number, default: 0 },
         rawData: { type: Schema.Types.Mixed },
         fetchedAt: { type: Date, default: Date.now },
+        notified: { type: Boolean, default: false },
     },
     { timestamps: true }
 );

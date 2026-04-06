@@ -226,10 +226,11 @@ export async function fetchAndSaveThreats(params: {
         if (totalThreats > 0) {
             try {
                 const { notifyThreatFound } = await import('@/lib/services/notificationService');
-                const allSeverities = ['critical', 'high', 'medium', 'low', 'info'];
-                // Find max severity from saved threats
-                const maxSeverity = allSeverities.find(s =>
-                    assets.some(() => true) // simplified - just use 'medium' as default
+                const severityOrder = ['critical', 'high', 'medium', 'low', 'info'];
+                // Collect all severities from saved threats in this run
+                const savedThreats = await ThreatIntelligence.find({ questionnaireId }).lean();
+                const maxSeverity = severityOrder.find(s =>
+                    savedThreats.some(t => t.severity === s)
                 ) || 'medium';
                 await notifyThreatFound({ company, threatCount: totalThreats, maxSeverity });
             } catch { }

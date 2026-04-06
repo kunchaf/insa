@@ -1,715 +1,225 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+/**
+ * Risk Treatment — what to do about it
+ * Shows: mitigation plan per risk, grouped by priority (critical first).
+ * No Q&A, no raw scores — action-oriented view.
+ */
+
+import { useState, useMemo } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { ShieldCheck, X, ChevronRight, CheckCircle2, Circle, Filter } from "lucide-react";
+import { toast } from "sonner";
 import Layout from "../components/Layout";
+import { useRiskData } from "../components/useRiskData";
+import {
+  RiskFilterBar, RiskBadge, AssessmentListCard,
+  EditDrawer, RiskPageLoading, RiskPageEmpty,
+} from "../components/RiskPageShell";
+import type { ProcessedAssessment, QuestionAnalysis } from "../components/useRiskData";
 
-interface QuestionAnalysis {
-  question: string;
-  answer: string;
-  likelihood: number;
-  impact: number;
-  riskScore: number;
-  riskLevel: string;
-  gap: string;
-  threat: string;
-  mitigation: string;
-  impactLabel?: string;
-  impactDescription?: string;
-}
+const LEVEL_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, very_low: 4 };
 
-interface ProcessedAssessment {
-  _id: string;
-  company: string;
-  category: string;
-  date: string;
-  analyses: QuestionAnalysis[];
-  riskMatrix: { likelihood: number; impact: number; count: number }[];
-}
+export default function RiskTreatmentPage() {
+  const {
+    session, status, loading,
+    assessments, companyFilter, setCompanyFilter,
+    dateFilter, setDateFilter,
+    availableCompanies, availableDates,
+    fetchAssessments, saveEdit,
+  } = useRiskData();
 
-type MessageState =
-  | {
-      type: "success" | "error";
-      text: string;
-    }
-  | null;
+  const [selected, setSelected] = useState<ProcessedAssessment | null>(null);
+  const [editItem, setEditItem] = useState<{ assessment: ProcessedAssessment; analysis: QuestionAnalysis; idx: number } | null>(null);
+  const [levelFilter, setLevelFilter] = useState<string>("all");
+  const [acknowledged, setAcknowledged] = useState<Set<string>>(new Set());
 
-export default function ProcessedAssessmentsPage() {
-  const { data: session, status } = useSession();
-  const router = useRouter();
-  const [loading, setLoading] = useState(true);
-
-  const [processedAssessments, setProcessedAssessments] =
-    useState<ProcessedAssessment[]>([]);
-  const [message, setMessage] = useState<MessageState>(null);
-
-  const [viewingAssessment, setViewingAssessment] =
-    useState<ProcessedAssessment | null>(null);
-  const [viewingEdit, setViewingEdit] = useState<{
-    assessmentId: string;
-    level: string;
-    questionId: number | string;
-    current: any;
-  } | null>(null);
-
-  const [reanalyzing, setReanalyzing] = useState(false);
-
-  const [companyFilter, setCompanyFilter] = useState("");
-  const [dateFilter, setDateFilter] = useState("");
-  const [availableCompanies, setAvailableCompanies] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (status === "unauthenticated") {
-      router.push("/login");
-    } else if (status === "authenticated") {
-      fetchProcessedAssessments();
-      setLoading(false);
-    }
-  }, [status, router]);
-
-  useEffect(() => {
-    if (status !== "authenticated") return;
-    let es: EventSource | null = null;
-    if (typeof window !== "undefined" && "EventSource" in window) {
-      try {
-        es = new EventSource("/api/notifications/stream");
-        es.addEventListener("analysis", () => {
-          fetchProcessedAssessments();
-        });
-        es.onopen = () => console.debug("SSE connected");
-        es.onerror = () => {
-          console.debug("SSE error, falling back to polling");
-          if (es) {
-            es.close();
-            es = null;
-          }
-        };
-      } catch {
-        es = null;
-      }
-    }
-
-    const interval = setInterval(() => {
-      if (!es) {
-        fetchProcessedAssessments();
-      }
-    }, 15000);
-
-    return () => {
-      if (es) es.close();
-      clearInterval(interval);
-    };
-  }, [status]);
-
-  const fetchProcessedAssessments = async () => {
-    try {
-      const res = await fetch("/api/analysis/processed");
-      const data = await res.json();
-      const assessments: ProcessedAssessment[] =
-        data.success && Array.isArray(data.assessments) ? data.assessments : [];
-      setProcessedAssessments(assessments);
-
-      const companies = Array.from(
-        new Set(
-          assessments
-            .map((a) => a.company)
-            .filter((c): c is string => !!c)
-        )
-      );
-      setAvailableCompanies(companies);
-    } catch (error) {
-      console.error("Error:", error);
-      setProcessedAssessments([]);
-      setAvailableCompanies([]);
-    }
-  };
-
-  const openAssessmentModal = (assessment: ProcessedAssessment) => {
-    setViewingAssessment(assessment);
-  };
-
-  const closeAssessmentModal = () => setViewingAssessment(null);
-
-  const closeEditModal = () => setViewingEdit(null);
-
-  const saveEditedAnalysis = async (payload: any) => {
-    try {
-      const res = await fetch("/api/analysis/update-question", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const d = await res.json();
-      if (d.success) {
-        fetchProcessedAssessments();
-        closeEditModal();
-        setMessage({ type: "success", text: "Analysis updated successfully" });
-      } else {
-        setMessage({
-          type: "error",
-          text: "Failed to save edits: " + (d.error || ""),
-        });
-      }
-    } catch (err) {
-      console.error("Save edit error", err);
-      setMessage({ type: "error", text: "Error saving edits" });
-    }
-  };
-
-  const handleReanalyze = async (assessmentId: string) => {
-    if (
-      !confirm(
-        "Re-analyze this assessment? This will replace the existing analysis with fresh AI results."
-      )
-    )
-      return;
-
-    setReanalyzing(true);
-    try {
-      const res = await fetch("/api/analysis/reanalyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ analysisId: assessmentId }),
-      });
-      const data = await res.json();
-
-      if (data.success) {
-        setMessage({
-          type: "success",
-          text: "Re-analysis completed successfully",
-        });
-        fetchProcessedAssessments();
-        closeAssessmentModal();
-      } else {
-        setMessage({
-          type: "error",
-          text: data.error || "Re-analysis failed",
-        });
-      }
-    } catch (error) {
-      console.error(error);
-      setMessage({ type: "error", text: "Error during re-analysis" });
-    } finally {
-      setReanalyzing(false);
-    }
-  };
-
-  const filterItems = <
-    T extends { company?: string; date?: string }
-  >(
-    items: T[]
-  ) => {
-    return items.filter((item) => {
-      if (!item) return false;
-      const matchCompany =
-        !companyFilter || item.company === companyFilter;
-      const matchDate = !dateFilter || item.date === dateFilter;
-      return matchCompany && matchDate;
-    });
-  };
-
-  const getRiskLevelColorClasses = (level: string) => {
-    switch (level?.toLowerCase()) {
-      case "critical":
-        return "from-red-600 to-red-400 border-red-500 text-red-100";
-      case "high":
-        return "from-orange-600 to-orange-400 border-orange-500 text-orange-100";
-      case "medium":
-        return "from-yellow-600 to-yellow-400 border-yellow-500 text-yellow-100";
-      case "low":
-        return "from-green-600 to-green-400 border-green-500 text-green-100";
-      default:
-        return "from-slate-600 to-slate-500 border-slate-500 text-slate-100";
-    }
-  };
-
-  const getRiskLevelBadgeClasses = (level: string) => {
-    switch (level?.toLowerCase()) {
-      case "critical":
-        return "bg-red-900/50 text-red-200 border-red-600";
-      case "high":
-        return "bg-orange-900/50 text-orange-200 border-orange-600";
-      case "medium":
-        return "bg-yellow-900/50 text-yellow-200 border-yellow-600";
-      case "low":
-        return "bg-green-900/50 text-green-200 border-green-600";
-      default:
-        return "bg-slate-900/50 text-slate-200 border-slate-600";
-    }
-  };
-
-  const getScoreBarColor = (score: number) => {
-    if (score >= 16) return "bg-red-500";
-    if (score >= 9) return "bg-orange-500";
-    if (score >= 4) return "bg-yellow-400";
-    return "bg-green-500";
-  };
-
-  if (status === "loading" || loading) {
-    return (
-      <Layout>
-        <div className="flex items-center justify-center h-64">
-          <div className="text-slate-400">Loading...</div>
-        </div>
-      </Layout>
-    );
-  }
-
+  if (status === "loading" || loading) return <RiskPageLoading />;
   if (!session) return null;
 
-  const filteredAssessments = filterItems(processedAssessments).sort((a, b) => {
-    const dateA = a.date ? new Date(a.date).getTime() : 0;
-    const dateB = b.date ? new Date(b.date).getTime() : 0;
-    return dateB - dateA;
-  });
+  const toggleAck = (key: string) =>
+    setAcknowledged(prev => { const n = new Set(prev); n.has(key) ? n.delete(key) : n.add(key); return n; });
+
+  const filteredItems = useMemo(() => {
+    if (!selected) return [];
+    return [...selected.analyses]
+      .filter(a => levelFilter === "all" || a.riskLevel?.toLowerCase() === levelFilter)
+      .sort((a, b) => (LEVEL_ORDER[a.riskLevel?.toLowerCase()] ?? 5) - (LEVEL_ORDER[b.riskLevel?.toLowerCase()] ?? 5));
+  }, [selected, levelFilter]);
+
+  const mitigationCoverage = selected
+    ? Math.round((selected.analyses.filter(a => a.mitigation?.trim()).length / (selected.analyses.length || 1)) * 100)
+    : 0;
 
   return (
     <Layout>
-      <div className="space-y-6">
-        <h1 className="text-3xl font-bold text-white">
-          Processed Assessments
-        </h1>
+      <div className="max-w-[1400px] mx-auto space-y-6">
 
-        {message && (
-          <div
-            className={`px-4 py-2 rounded ${
-              message.type === "success"
-                ? "bg-green-900/40 text-green-300 border border-green-700"
-                : "bg-red-900/40 text-red-300 border border-red-700"
-            }`}
-          >
-            {message.text}
+        {/* Header */}
+        <div>
+          <div className="flex items-center gap-2 mb-2">
+            <ShieldCheck className="w-5 h-5 text-emerald-500" />
+            <span className="text-[10px] font-black uppercase tracking-widest text-emerald-500">Step 3 of 4</span>
           </div>
-        )}
-
-        {/* Filters */}
-        <div className="bg-slate-800 rounded-lg border border-slate-700 p-6">
-          <h3 className="text-lg font-bold text-white mb-4">Filter List</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs text-slate-400 mb-2">
-                Company Name
-              </label>
-              <select
-                value={companyFilter}
-                onChange={(e) => setCompanyFilter(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded text-white text-sm"
-              >
-                <option value="">All Companies</option>
-                {availableCompanies.map((company) => (
-                  <option key={company} value={company}>
-                    {company}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-2">Date</label>
-              <input
-                type="date"
-                value={dateFilter}
-                onChange={(e) => setDateFilter(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded text-white text-sm"
-              />
-            </div>
-          </div>
+          <h1 className="text-3xl font-black tracking-tight text-foreground">Risk Treatment</h1>
+          <p className="text-muted-foreground text-sm mt-1">Action plans — mitigation strategies sorted by priority.</p>
         </div>
 
-        {/* Assessments List */}
-        <div className="space-y-4">
-          {filteredAssessments.length === 0 ? (
-            <div className="bg-slate-800 border-2 border-dashed border-slate-700 rounded-lg p-12 text-center">
-              <p className="text-white font-semibold mb-2">
-                No processed assessments
-              </p>
-              <p className="text-slate-400">
-                Analyze questionnaires to see results here
-              </p>
-            </div>
-          ) : (
-            <div>
-              <p className="text-sm text-slate-400 mb-4">
-                Showing {filteredAssessments.length} of{" "}
-                {processedAssessments.length} assessments
-              </p>
-              <div className="space-y-4">
-                {filteredAssessments.map((assessment) => (
-                  <div
-                    key={assessment._id}
-                    className="bg-slate-800 rounded-lg border border-slate-700 p-6 hover:border-blue-500 hover:shadow-lg transition cursor-pointer"
-                    onClick={() => openAssessmentModal(assessment)}
-                  >
-                    <div className="flex justify-between items-start">
-                      <div className="flex-1">
-                        <h3 className="text-lg font-bold text-white mb-2">
-                          {assessment.company || "Unknown Company"}
-                        </h3>
-                        <div className="space-y-1 text-sm text-slate-300">
-                          <p>
-                            <span className="font-medium">Category:</span>{" "}
-                            {assessment.category || "Uncategorized"}
-                          </p>
-                          <p>
-                            <span className="font-medium">Date:</span>{" "}
-                            {assessment.date
-                              ? new Date(
-                                  assessment.date
-                                ).toLocaleDateString()
-                              : "N/A"}
-                          </p>
-                          <p>
-                            <span className="font-medium">Questions:</span>{" "}
-                            {(assessment.analyses || []).length} analyzed
-                          </p>
-                        </div>
-                      </div>
+        <RiskFilterBar
+          companyFilter={companyFilter} setCompanyFilter={setCompanyFilter}
+          dateFilter={dateFilter} setDateFilter={setDateFilter}
+          availableCompanies={availableCompanies} availableDates={availableDates}
+          onRefresh={fetchAssessments}
+        />
 
-                      <div className="flex flex-col gap-2 ml-4">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openAssessmentModal(assessment);
-                          }}
-                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md transition font-medium text-sm"
-                        >
-                          View Details
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            fetchProcessedAssessments();
-                          }}
-                          className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-md transition font-medium text-sm"
-                        >
-                          Refresh
-                        </button>
-                      </div>
+        <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6">
+          {/* Assessment list */}
+          <div className="space-y-3">
+            <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground px-1">
+              {assessments.length} Assessment{assessments.length !== 1 ? "s" : ""}
+            </p>
+            {assessments.length === 0 ? <RiskPageEmpty /> : assessments.map(a => {
+              const covered = a.analyses.filter(x => x.mitigation?.trim()).length;
+              return (
+                <AssessmentListCard
+                  key={a._id}
+                  assessment={a}
+                  onClick={() => setSelected(a)}
+                  accent={selected?._id === a._id ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-muted text-muted-foreground border-border"}
+                  subtitle={`${covered}/${a.analyses.length} treated`}
+                />
+              );
+            })}
+          </div>
+
+          {/* Detail panel */}
+          <div>
+            {!selected ? (
+              <div className="h-full flex flex-col items-center justify-center gap-3 bg-card border-2 border-dashed border-border rounded-2xl p-16 text-center">
+                <ChevronRight className="w-8 h-8 text-muted-foreground opacity-30" />
+                <p className="text-muted-foreground text-sm">Select an assessment to view treatment plans</p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* Panel header */}
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-black text-xl text-foreground">{selected.company}</h2>
+                    <p className="text-xs text-muted-foreground">{selected.category} · {new Date(selected.date).toLocaleDateString()}</p>
+                  </div>
+                  <button onClick={() => setSelected(null)} className="p-2 hover:bg-muted rounded-xl transition-all">
+                    <X className="w-4 h-4 text-muted-foreground" />
+                  </button>
+                </div>
+
+                {/* Coverage bar */}
+                <div className="bg-card border border-border rounded-2xl p-4 flex items-center gap-4">
+                  <div className="flex-1">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">Mitigation Coverage</span>
+                      <span className="text-sm font-black text-emerald-400">{mitigationCoverage}%</span>
+                    </div>
+                    <div className="h-2 bg-muted rounded-full overflow-hidden">
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: `${mitigationCoverage}%` }}
+                        transition={{ duration: 0.8 }}
+                        className="h-full bg-emerald-500 rounded-full"
+                      />
                     </div>
                   </div>
-                ))}
+                  <div className="text-center shrink-0">
+                    <p className="text-2xl font-black text-foreground">{acknowledged.size}</p>
+                    <p className="text-[9px] font-black uppercase text-muted-foreground tracking-widest">Acknowledged</p>
+                  </div>
+                </div>
+
+                {/* Level filter */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Filter className="w-3.5 h-3.5 text-muted-foreground" />
+                  {["all", "critical", "high", "medium", "low"].map(l => (
+                    <button key={l} onClick={() => setLevelFilter(l)}
+                      className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${levelFilter === l ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}>
+                      {l}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Treatment cards — mitigation is the hero */}
+                <div className="space-y-3">
+                  <AnimatePresence>
+                    {filteredItems.map((a, idx) => {
+                      const key = `${selected._id}-${idx}`;
+                      const isAcked = acknowledged.has(key);
+                      return (
+                        <motion.div
+                          key={idx}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ delay: idx * 0.02 }}
+                          className={`bg-card border rounded-2xl p-5 transition-all ${isAcked ? "border-emerald-500/30 bg-emerald-500/5" : "border-border"}`}
+                        >
+                          <div className="flex items-start justify-between gap-3 mb-3">
+                            <p className="text-sm font-bold text-foreground leading-snug flex-1 line-clamp-2">{a.question}</p>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <RiskBadge level={a.riskLevel} />
+                              <button onClick={() => toggleAck(key)} className="p-1 hover:bg-muted rounded-lg transition-all">
+                                {isAcked
+                                  ? <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                                  : <Circle className="w-4 h-4 text-muted-foreground" />}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Mitigation — the main content */}
+                          {a.mitigation?.trim() ? (
+                            <div className="bg-emerald-500/8 border border-emerald-500/20 rounded-xl p-4">
+                              <p className="text-[10px] font-black uppercase text-emerald-400 tracking-widest mb-2 flex items-center gap-1.5">
+                                <ShieldCheck className="w-3 h-3" /> Treatment Plan
+                              </p>
+                              <p className="text-sm text-foreground/85 leading-relaxed">{a.mitigation}</p>
+                            </div>
+                          ) : (
+                            <div className="bg-muted/20 border border-dashed border-border rounded-xl p-4 text-center">
+                              <p className="text-xs text-muted-foreground">No treatment plan defined yet</p>
+                            </div>
+                          )}
+
+                          <div className="flex justify-end mt-3">
+                            <button
+                              onClick={() => setEditItem({ assessment: selected, analysis: a, idx })}
+                              className="text-[10px] font-black uppercase tracking-widest text-muted-foreground hover:text-emerald-400 transition-colors px-3 py-1.5 rounded-lg hover:bg-emerald-500/5"
+                            >
+                              Edit Plan
+                            </button>
+                          </div>
+                        </motion.div>
+                      );
+                    })}
+                  </AnimatePresence>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Assessment Details Modal */}
-      {viewingAssessment && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-slate-800 rounded-lg border border-slate-700 max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="sticky top-0 bg-slate-800 border-b border-slate-700 p-6 flex justify-between items-center">
-              <div>
-                <h2 className="text-2xl font-bold text-white">
-                  {viewingAssessment.company}
-                </h2>
-                <p className="text-sm text-slate-400 mt-1">
-                  {viewingAssessment.category}
-                </p>
-                <p className="text-xs text-slate-500 mt-2">
-                  {viewingAssessment.date
-                    ? new Date(viewingAssessment.date).toLocaleString()
-                    : ""}
-                </p>
-              </div>
-              <button
-                onClick={closeAssessmentModal}
-                className="text-slate-400 hover:text-white text-2xl"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="p-6 space-y-6">
-              <div className="bg-slate-900/50 rounded-lg p-4">
-                <p className="text-sm text-slate-400 mb-2">
-                  Total Questions Analyzed
-                </p>
-                <p className="text-3xl font-bold text-white">
-                  {(viewingAssessment.analyses || []).length}
-                </p>
-              </div>
-
-              <div>
-                <h3 className="text-lg font-bold text-white mb-4">
-                  Questions And Mitigation
-                </h3>
-                <div className="space-y-4">
-                  {(viewingAssessment.analyses || []).map((a, idx) => {
-                    const score = a.riskScore ?? a.likelihood * a.impact;
-                    const scorePercent = Math.min(
-                      100,
-                      Math.max(0, (score / 25) * 100)
-                    );
-
-                    return (
-                      <div
-                        key={idx}
-                        className="bg-slate-900/50 rounded-lg p-4 border border-slate-700"
-                      >
-                        <div className="mb-3">
-                          <p className="text-xs text-slate-400 mb-1">
-                            Question {idx + 1}
-                          </p>
-                          <p className="text-white font-medium">
-                            {a.question}
-                          </p>
-                        </div>
-
-                        <div className="mb-4">
-                          <p className="text-xs text-slate-400 mb-1">Answer</p>
-                          <p className="text-slate-300">{a.answer}</p>
-                        </div>
-
-                        {/* Mitigation as main highlight */}
-                        {a.mitigation && a.mitigation.trim() !== "" && (
-                          <div className="mb-5">
-                            <div className="rounded-xl border border-emerald-500 bg-gradient-to-r from-emerald-700 via-emerald-600 to-emerald-500 p-4 shadow-lg">
-                              <p className="text-xs font-semibold tracking-wide text-emerald-100 mb-2 uppercase">
-                                Recommended Mitigation
-                              </p>
-                              <p className="text-sm text-emerald-50 leading-relaxed">
-                                {a.mitigation}
-                              </p>
-                            </div>
-                          </div>
-                        )}
-
-
-
-                        {/* Gap, threat, impact description */}
-                        <div className="space-y-3 mb-4">
-                          {a.gap && a.gap !== "" && (
-                            <div>
-                              <p className="text-xs text-slate-400 mb-1">
-                                Gap
-                              </p>
-                              <p className="text-slate-300 text-sm">{a.gap}</p>
-                            </div>
-                          )}
-                          {a.threat && a.threat !== "" && (
-                            <div>
-                              <p className="text-xs text-slate-400 mb-1">
-                                Threat
-                              </p>
-                              <p className="text-slate-300 text-sm">
-                                {a.threat}
-                              </p>
-                            </div>
-                          )}
-                          {a.impactDescription && a.impactDescription !== "" && (
-                            <div>
-                              <p className="text-xs text-slate-400 mb-1">
-                                Impact Description
-                              </p>
-                              <p className="text-slate-300 text-sm">
-                                {a.impactDescription}
-                              </p>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() =>
-                              setViewingEdit({
-                                assessmentId: viewingAssessment._id,
-                                level: a.riskLevel,
-                                questionId: idx,
-                                current: a,
-                              })
-                            }
-                            className="px-4 py-2 bg-yellow-600 hover:bg-yellow-700 text-white rounded-md text-sm font-medium transition"
-                          >
-                            Edit
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="sticky bottom-0 bg-slate-800 border-t border-slate-700 p-6 flex justify-end gap-3">
-              <button
-                onClick={() => handleReanalyze(viewingAssessment._id)}
-                disabled={reanalyzing}
-                className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md transition font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {reanalyzing ? "Re-analyzing..." : "Re-analyze"}
-              </button>
-              <button
-                onClick={closeAssessmentModal}
-                className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-md transition font-medium"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Analysis Modal */}
-      {viewingEdit && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-slate-800 rounded-lg border border-slate-700 max-w-2xl w-full">
-            <div className="bg-slate-800 border-b border-slate-700 p-6 flex justify-between items-center">
-              <h2 className="text-2xl font-bold text-white">Edit Analysis</h2>
-              <button
-                onClick={closeEditModal}
-                className="text-slate-400 hover:text-white text-2xl"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-2">
-                    Likelihood (1-5)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={5}
-                    defaultValue={viewingEdit.current.likelihood}
-                    id="edit-likelihood"
-                    className="w-full px-4 py-2 bg-slate-700 text-white rounded-md border border-slate-600 focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-2">
-                    Impact (1-5)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={5}
-                    defaultValue={viewingEdit.current.impact}
-                    id="edit-impact"
-                    className="w-full px-4 py-2 bg-slate-700 text-white rounded-md border border-slate-600 focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-300 mb-2">
-                  Mitigation (primary)
-                </label>
-                <textarea
-                  defaultValue={viewingEdit.current.mitigation}
-                  id="edit-mitigation"
-                  rows={3}
-                  className="w-full px-4 py-2 bg-slate-700 text-white rounded-md border border-emerald-500 focus:border-emerald-400 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-300 mb-2">
-                  Gap
-                </label>
-                <textarea
-                  defaultValue={viewingEdit.current.gap}
-                  id="edit-gap"
-                  rows={3}
-                  className="w-full px-4 py-2 bg-slate-700 text-white rounded-md border border-slate-600 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-300 mb-2">
-                  Threat
-                </label>
-                <textarea
-                  defaultValue={viewingEdit.current.threat}
-                  id="edit-threat"
-                  rows={3}
-                  className="w-full px-4 py-2 bg-slate-700 text-white rounded-md border border-slate-600 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-slate-300 mb-2">
-                  Impact Description
-                </label>
-                <textarea
-                  defaultValue={viewingEdit.current.impactDescription}
-                  id="edit-impactDescription"
-                  rows={3}
-                  className="w-full px-4 py-2 bg-slate-700 text-white rounded-md border border-slate-600 focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="bg-slate-800 border-t border-slate-700 p-6 flex gap-3">
-              <button
-                onClick={async () => {
-                  const likelihood = Number(
-                    (
-                      document.getElementById(
-                        "edit-likelihood"
-                      ) as HTMLInputElement
-                    ).value || viewingEdit.current.likelihood
-                  );
-                  const impact = Number(
-                    (
-                      document.getElementById(
-                        "edit-impact"
-                      ) as HTMLInputElement
-                    ).value || viewingEdit.current.impact
-                  );
-                  const mitigation = (
-                    document.getElementById(
-                      "edit-mitigation"
-                    ) as HTMLTextAreaElement
-                  ).value;
-                  const gap = (
-                    document.getElementById(
-                      "edit-gap"
-                    ) as HTMLTextAreaElement
-                  ).value;
-                  const threat = (
-                    document.getElementById(
-                      "edit-threat"
-                    ) as HTMLTextAreaElement
-                  ).value;
-                  const impactDescription = (
-                    document.getElementById(
-                      "edit-impactDescription"
-                    ) as HTMLTextAreaElement
-                  ).value;
-
-                  await saveEditedAnalysis({
-                    analysisId: viewingEdit.assessmentId,
-                    level: viewingEdit.level,
-                    questionId: viewingEdit.questionId,
-                    analysis: {
-                      likelihood,
-                      impact,
-                      gap,
-                      threat,
-                      mitigation,
-                      impactDescription,
-                    },
-                  });
-                }}
-                className="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-md transition font-medium"
-              >
-                Save Changes
-              </button>
-              <button
-                onClick={closeEditModal}
-                className="flex-1 px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-md transition font-medium"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <EditDrawer
+        open={!!editItem}
+        onClose={() => setEditItem(null)}
+        analysis={editItem?.analysis ?? null}
+        fields={["mitigation"]}
+        onSave={async (fields) => {
+          if (!editItem) return;
+          const ok = await saveEdit({
+            analysisId: editItem.assessment._id,
+            level: editItem.analysis.level,
+            questionId: Number(editItem.analysis.questionId ?? editItem.idx),
+            ...fields,
+          });
+          if (ok) toast.success("Treatment plan saved"); else toast.error("Save failed");
+        }}
+      />
     </Layout>
   );
 }

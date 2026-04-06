@@ -1,139 +1,69 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/auth";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import dbConnect from "@/lib/mongodb";
 import RiskAnalysis from "@/models/RiskAnalysis";
-import Report from "@/models/Report";
-import { generateReport } from "@/lib/ai";
+import { generateReport, ReportType } from "@/lib/services/reportGeneratorService";
+
+export const dynamic = "force-dynamic";
+
+const ROLE_ACCESS: Record<ReportType, string[]> = {
+  strategic:   ["Director", "Division Head"],
+  tactical:    ["Director", "Division Head", "Risk Analyst"],
+  operational: ["Director", "Division Head", "Risk Analyst", "Staff"],
+};
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getSession();
-    if (!session) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const session = await getServerSession(authOptions);
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const userRole = (session.user as any).role || "";
+    const { assessmentId, type } = await req.json() as { assessmentId: string; type: ReportType };
+
+    if (!ROLE_ACCESS[type]?.includes(userRole)) {
+      return NextResponse.json({ error: "Access denied for this report type" }, { status: 403 });
     }
 
-    const { analysisId, level } = await req.json();
+    const apiKey = process.env.OPENROUTER_API_KEY;
+    if (!apiKey) return NextResponse.json({ error: "AI not configured" }, { status: 500 });
 
-    if (!analysisId || !level) {
-      return NextResponse.json(
-        { error: "Analysis ID and level are required" },
-        { status: 400 }
-      );
-    }
-
-    if (!["strategic", "tactical", "operational", "human"].includes(level)) {
-      return NextResponse.json(
-        { error: "Invalid report level" },
-        { status: 400 }
-      );
-    }
-
-    console.log(`[GenerateReport] Starting for analysisId: ${analysisId}, level: ${level}`);
-    
     await dbConnect();
-    console.log(`[GenerateReport] DB Connected`);
+    const analysis = await RiskAnalysis.findById(assessmentId).lean() as any;
+    if (!analysis) return NextResponse.json({ error: "Assessment not found" }, { status: 404 });
 
-    const analysis = await RiskAnalysis.findById(analysisId);
-    if (!analysis) {
-       console.error(`[GenerateReport] Analysis not found: ${analysisId}`);
-       return NextResponse.json({ error: "Analysis not found" }, { status: 404 });
-    }
-    console.log(`[GenerateReport] Analysis fetched for company: ${analysis.company}`);
+    // Flatten all analyses
+    const allAnalyses = [
+      ...(analysis.operational || []),
+      ...(analysis.tactical || []),
+      ...(analysis.strategic || []),
+    ].map((a: any) => ({
+      question: a.question,
+      answer: a.answer,
+      level: a.level,
+      likelihood: a.analysis?.likelihood || 0,
+      impact: a.analysis?.impact || 0,
+      riskScore: a.analysis?.riskScore || 0,
+      riskLevel: a.analysis?.riskLevel || "LOW",
+      gap: a.analysis?.gap || "",
+      threat: a.analysis?.threat || "",
+      mitigation: a.analysis?.mitigation || "",
+      impactLabel: a.analysis?.impactLabel || "",
+      impactDescription: a.analysis?.impactDescription || "",
+    }));
 
-    // Check if report already exists for this level
-    const existingReport = await Report.findOne({
-      analysisId: analysis._id,
-      level,
-    });
-
-    if (existingReport) {
-      console.log(`[GenerateReport] Returning existing report: ${existingReport._id}`);
-      return NextResponse.json({
-        success: true,
-        report: existingReport,
-        message: "Report already exists",
-      });
-    }
-
-    // Check if OpenRouter API key is configured
-    if (!process.env.OPENROUTER_API_KEY) {
-      console.error("[GenerateReport] OpenRouter API key missing");
-      return NextResponse.json(
-        { error: "OpenRouter API key not configured" },
-        { status: 500 }
-      );
-    }
-    console.log("[GenerateReport] API key check passed");
-
-    // Prepare analysis data for report generation
-    const anyAnalysis = analysis as any;
-    const tierData = anyAnalysis[level] || [];
-    const summary = anyAnalysis.summary?.[level] || anyAnalysis.summary?.overall || {};
-
-    console.log(`[GenerateReport] Preparing data. Tier data count: ${tierData.length}`);
-    console.log(`[GenerateReport] Summary keys:`, Object.keys(summary));
-
-    const analysisData = {
+    const report = await generateReport({
+      type,
       company: analysis.company,
-      vulnerabilities: tierData.map((an: any) => ({
-        question: an.question,
-        riskLevel: an.analysis?.riskLevel,
-        mitigation: an.analysis?.mitigation,
-        threat: an.analysis?.threat
-      })),
-      riskScore: summary.avgScore || 0,
       category: analysis.category,
-      inherentRisk: summary.inherentRisk || 'N/A',
-      residualRisk: summary.residualRisk || 'N/A',
-      aiInsights: summary.insights || anyAnalysis.summary?.overall?.insights || null,
-    };
-
-    // Generate report using AI
-    console.log(`[GenerateReport] Initiating AI Synthesis...`);
-    const reportResult = await generateReport(level, analysisData);
-    console.log(`[GenerateReport] AI Synthesis Complete. Content length: ${reportResult.content?.length}`);
-
-    // Save report to MongoDB
-    const report = new Report({
-      analysisId: analysis._id,
-      level,
-      content: reportResult.content,
-      riskMatrix: reportResult.riskMatrix,
-      charts: {
-        type: "pie",
-        data: reportResult.charts
-      },
-      exportFormats: ["PDF", "DOCX"],
-      generatedAt: new Date(),
+      date: analysis.createdAt?.toISOString() || new Date().toISOString(),
+      analyses: allAnalyses,
+      apiKey,
     });
 
-    console.log(`[GenerateReport] Saving report to DB...`);
-    const savedReport = await report.save();
-    console.log(`[GenerateReport] Report saved: ${savedReport._id}`);
-
-    return NextResponse.json({
-      success: true,
-      report: savedReport,
-    });
-  } catch (error: any) { // eslint-disable-disable-line @typescript-eslint/no-explicit-any
-    console.error(`[GenerateReport] FATAL ERROR:`, error);
-    
-    // Detailed Mongoose Validation Error logging
-    if (error.name === 'ValidationError') {
-      console.error('[GenerateReport] Validation Errors:', Object.keys(error.errors).map(key => ({
-        field: key,
-        message: error.errors[key].message,
-        value: error.errors[key].value
-      })));
-    }
-
-    return NextResponse.json(
-      { 
-        error: error.message || "Failed to generate report",
-        details: error.name === 'ValidationError' ? error.errors : undefined
-      },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: true, report });
+  } catch (error: any) {
+    console.error("[ReportGenerate]", error.message);
+    return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
-
